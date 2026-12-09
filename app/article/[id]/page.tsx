@@ -51,6 +51,23 @@ interface TocItem {
   level: number;
 }
 
+const NON_IMAGE_ATTACHMENT_EXT =
+  /\.(?:pdf|docx?|xlsx?|pptx?|csv|zip|rar|7z|tar|gz|txt|rtf|msg|eml|mp4|mov|avi|mp3|wav)$/i;
+
+function isProxyUrlLikelyImage(urlOrProxyHref: string): boolean {
+  try {
+    const outer = new URL(urlOrProxyHref, "https://portal.local");
+    const target = outer.searchParams.get("url") || urlOrProxyHref;
+    const targetPath = decodeURIComponent(
+      new URL(target, "https://portal.local").pathname,
+    );
+    return !NON_IMAGE_ATTACHMENT_EXT.test(targetPath);
+  } catch {
+    const clean = urlOrProxyHref.split(/[?#]/)[0];
+    return !NON_IMAGE_ATTACHMENT_EXT.test(clean);
+  }
+}
+
 function calculateReadingTime(html: string): number {
   if (!html) return 1;
   const text = html.replace(/<[^>]+>/g, " ");
@@ -191,25 +208,28 @@ function ArticleViewerContent() {
   const [activeTocId, setActiveTocId] = useState<string>("");
   const [copiedLink, setCopiedLink] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [lightboxFallback, setLightboxFallback] = useState<string | null>(null);
   const [mobileTocOpen, setMobileTocOpen] = useState(false);
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const openLightbox = useCallback((src: string) => {
+  const openLightbox = useCallback((src: string, fallbackSrc?: string | null) => {
     let fullUrl = src;
     if (fullUrl.includes("/api/jsm/knowledgebase/image")) {
       try {
         const u = new URL(fullUrl, window.location.origin);
-        u.searchParams.set("full", "1");
         const raw = u.searchParams.get("url");
-        if (raw) {
-          const clean = decodeURIComponent(raw)
-            .replace(/\/thumbnails\//g, "/attachments/")
-            .replace(/([?&])(width|height|maxWidth|maxHeight)=\d+(&?)/gi, "$1")
-            .replace(/[?&]$/, "");
-          u.searchParams.set("url", clean);
+        if (raw && isProxyUrlLikelyImage(fullUrl)) {
+          const inner = new URL(raw, window.location.origin);
+          inner.pathname = inner.pathname.replace(/\/thumbnails\//g, "/attachments/");
+          inner.searchParams.delete("width");
+          inner.searchParams.delete("height");
+          inner.searchParams.delete("maxWidth");
+          inner.searchParams.delete("maxHeight");
+          u.searchParams.set("url", inner.toString());
+          u.searchParams.set("full", "1");
         }
         fullUrl = u.pathname + u.search;
       } catch {
@@ -217,12 +237,16 @@ function ArticleViewerContent() {
       }
     }
     setLightboxImage(fullUrl);
+    setLightboxFallback(
+      fallbackSrc && fallbackSrc !== fullUrl ? fallbackSrc : null,
+    );
     setZoom(1);
     setPan({ x: 0, y: 0 });
   }, []);
 
   const closeLightbox = useCallback(() => {
     setLightboxImage(null);
+    setLightboxFallback(null);
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setIsDragging(false);
@@ -570,19 +594,19 @@ function ArticleViewerContent() {
         e.preventDefault();
         e.stopPropagation();
 
+        const inlineSrc = img.getAttribute("src") || img.currentSrc || img.src;
         const fullSrc =
           img.getAttribute("data-full-src") ||
           img.getAttribute("data-image-src") ||
           img.getAttribute("data-original-src") ||
-          img.getAttribute("src") ||
-          img.src;
+          inlineSrc;
 
         const parentLink = img.closest("a");
         const linkHref = parentLink?.getAttribute("href");
         const effectiveSrc = fullSrc || linkHref;
 
         if (effectiveSrc) {
-          openLightbox(effectiveSrc);
+          openLightbox(effectiveSrc, inlineSrc);
         }
         return;
       }
@@ -600,7 +624,11 @@ function ArticleViewerContent() {
         ) {
           e.preventDefault();
           e.stopPropagation();
-          openLightbox(href);
+          if (isProxyUrlLikelyImage(href)) {
+            openLightbox(href);
+          } else {
+            window.open(href, "_blank", "noopener,noreferrer");
+          }
           return;
         }
 
@@ -614,6 +642,55 @@ function ArticleViewerContent() {
       }
     },
     [scrollToHeading, openLightbox],
+  );
+
+  const handleArticleImageError = useCallback(
+    (e: React.SyntheticEvent<HTMLElement>) => {
+      const target = e.target;
+      if (!(target instanceof HTMLImageElement)) return;
+
+      const step = Number(target.dataset.retryStep || "0");
+      if (step >= 2) return;
+
+      // Strip srcset first so a failing HiDPI candidate doesn't keep overriding src
+      if (target.hasAttribute("srcset")) {
+        target.removeAttribute("srcset");
+      }
+
+      const currentAttrSrc = target.getAttribute("src") || target.src;
+      if (
+        step === 0 &&
+        currentAttrSrc &&
+        currentAttrSrc.includes("/api/jsm/knowledgebase/image")
+      ) {
+        target.dataset.retryStep = "1";
+        try {
+          const u = new URL(currentAttrSrc, window.location.origin);
+          u.searchParams.set("fallback", "1");
+          u.searchParams.set("retry", "1");
+          target.src = u.pathname + u.search;
+          return;
+        } catch {
+          // proceed to full-src fallback
+        }
+      }
+
+      const fullAttrSrc = target.getAttribute("data-full-src");
+      if (fullAttrSrc && fullAttrSrc !== currentAttrSrc) {
+        target.dataset.retryStep = "2";
+        try {
+          const u = new URL(fullAttrSrc, window.location.origin);
+          u.searchParams.set("fallback", "1");
+          u.searchParams.set("retry", "2");
+          target.src = u.pathname + u.search;
+        } catch {
+          target.src = fullAttrSrc;
+        }
+      } else {
+        target.dataset.retryStep = "2";
+      }
+    },
+    [],
   );
 
   if (isPageLoading) {
@@ -790,7 +867,11 @@ function ArticleViewerContent() {
                 )}
 
                 {/* Article Document Body */}
-                <article onClick={handleArticleClick} className="w-full">
+                <article
+                  onClick={handleArticleClick}
+                  onErrorCapture={handleArticleImageError}
+                  className="w-full"
+                >
                   <div
                     className="kb-article-content overflow-x-auto text-slate-800 leading-relaxed max-w-none text-base"
                     dangerouslySetInnerHTML={{ __html: processedHtml }}
@@ -978,6 +1059,12 @@ function ArticleViewerContent() {
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 handleDoubleClick();
+              }}
+              onError={() => {
+                if (lightboxFallback && lightboxImage !== lightboxFallback) {
+                  setLightboxImage(lightboxFallback);
+                  setLightboxFallback(null);
+                }
               }}
             />
           </div>

@@ -45,6 +45,14 @@ interface UseRequestCatalogProps {
   boardFilter: string;
 }
 
+function collapseIntraWordPunctuation(text: string): string {
+  return text
+    .split(/\s+/)
+    .map((token) => token.replace(/[-|/_.'’]+/g, ""))
+    .filter(Boolean)
+    .join(" ");
+}
+
 function searchRequestTypes(
   rawQuery: string,
   allItems: RequestTypeWithGroup[],
@@ -53,39 +61,73 @@ function searchRequestTypes(
   if (!query) return allItems;
 
   const terms = query
+    .replace(/['’]/g, "")
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
     .filter(Boolean);
 
   if (terms.length === 0) return allItems;
 
+  const compactQuery = collapseIntraWordPunctuation(query);
   const scoredResults: { item: RequestTypeWithGroup; score: number }[] = [];
 
   for (const rt of allItems) {
     const nameLower = rt.name.toLowerCase();
+    const nameCompact = collapseIntraWordPunctuation(nameLower);
+    const nameWords = nameLower
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter(Boolean);
+    const nameCompactWords = nameCompact
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter(Boolean);
+
     const descLower = (rt.description || "").toLowerCase();
     const groupLower = (rt.group || "").toLowerCase();
     const spaceLower = `${rt.spaceName || ""} ${rt.spaceKey || ""}`.toLowerCase();
     const fullText = `${nameLower} ${descLower} ${groupLower} ${spaceLower}`;
+    const compactFullText = collapseIntraWordPunctuation(fullText);
 
     // Precision requirement: all search terms must match somewhere in the item's metadata
-    const matchesAll = terms.every((term) => fullText.includes(term));
+    // (including collapsed compound tokens such as "EM-Secure" -> "emsecure" or "Wi-Fi" -> "wifi")
+    const matchesAll = terms.every(
+      (term) => fullText.includes(term) || compactFullText.includes(term),
+    );
     if (!matchesAll) continue;
 
     let score = 0;
-    // Boost exact matches in name
-    if (nameLower === query) {
+    // Boost exact and prefix matches in name
+    if (nameLower === query || nameCompact === compactQuery) {
       score += 100;
-    } else if (nameLower.startsWith(query)) {
+    } else if (
+      nameLower.startsWith(query) ||
+      nameCompact.startsWith(compactQuery)
+    ) {
       score += 60;
-    } else if (nameLower.includes(query)) {
+    } else if (
+      nameLower.includes(query) ||
+      nameCompact.includes(compactQuery)
+    ) {
       score += 40;
     }
 
-    // Boost items where terms appear in name
-    if (terms.every((t) => nameLower.includes(t))) {
+    // Boost items where terms start words in name
+    if (
+      terms.every(
+        (t) =>
+          nameWords.some((w) => w.startsWith(t)) ||
+          nameCompactWords.some((w) => w.startsWith(t)),
+      )
+    ) {
+      score += 45;
+    } else if (
+      terms.every((t) => nameLower.includes(t) || nameCompact.includes(t))
+    ) {
       score += 30;
-    } else if (terms.some((t) => nameLower.includes(t))) {
+    } else if (
+      terms.some((t) => nameLower.includes(t) || nameCompact.includes(t))
+    ) {
       score += 15;
     }
 
@@ -107,7 +149,6 @@ export function useRequestCatalog({
   spaceParamId,
   spaceCategoryParam,
   spaces,
-  spacesLoading,
   selectedCategory,
   searchQuery,
   localSearchQuery,
@@ -182,7 +223,7 @@ export function useRequestCatalog({
     }
 
     return requestTypes;
-  }, [requestTypes, spaces, spacesLoading, spaceParamId, spaceCategoryParam]);
+  }, [requestTypes, spaceParamId, spaceCategoryParam]);
 
   const enrichWithSpace = useCallback(
     (list: RequestTypeWithGroup[]) => {

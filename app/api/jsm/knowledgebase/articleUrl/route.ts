@@ -4,6 +4,440 @@ import { getConfluenceFolderLockContext } from "@/lib/confluence-folders";
 
 export const dynamic = "force-dynamic";
 
+const NON_IMAGE_EXTENSIONS =
+  /\.(?:pdf|docx?|xlsx?|pptx?|csv|zip|rar|7z|tar|gz|txt|rtf|msg|eml|mp4|mov|avi|mp3|wav)$/i;
+
+interface ParsedHtmlAttr {
+  name: string;
+  nameLower: string;
+  value: string;
+  hasValue: boolean;
+}
+
+function decodeHtmlEntities(value: string): string {
+  let result = value;
+  for (let i = 0; i < 3 && /&(?:amp|#38|#x26|quot|#39|apos);/i.test(result); i++) {
+    result = result
+      .replace(/&(?:amp|#38|#x26);/gi, "&")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'");
+  }
+  return result;
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+}
+
+function parseHtmlTagAttributes(rawInner: string): {
+  attrs: ParsedHtmlAttr[];
+  selfClosing: boolean;
+} {
+  const selfClosing = /\/\s*$/.test(rawInner);
+  const cleaned = selfClosing ? rawInner.replace(/\/\s*$/, "") : rawInner;
+  const attrs: ParsedHtmlAttr[] = [];
+  const attrRegex =
+    /([a-zA-Z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+  let match: RegExpExecArray | null;
+  while ((match = attrRegex.exec(cleaned)) !== null) {
+    const name = match[1];
+    const hasValue =
+      match[2] !== undefined || match[3] !== undefined || match[4] !== undefined;
+    const rawVal = match[2] ?? match[3] ?? match[4] ?? "";
+    attrs.push({
+      name,
+      nameLower: name.toLowerCase(),
+      value: hasValue ? decodeHtmlEntities(rawVal) : "",
+      hasValue,
+    });
+  }
+
+  return { attrs, selfClosing };
+}
+
+function serializeHtmlTag(
+  tagName: string,
+  attrs: ParsedHtmlAttr[],
+  selfClosing: boolean
+): string {
+  const serialized = attrs
+    .map((attr) =>
+      attr.hasValue
+        ? `${attr.name}="${escapeHtmlAttr(attr.value)}"`
+        : attr.name
+    )
+    .join(" ");
+  const suffix = selfClosing ? " />" : ">";
+  return serialized ? `<${tagName} ${serialized}${suffix}` : `<${tagName}${suffix}`;
+}
+
+function resolveConfluenceUrl(rawUrl: string, cleanBaseUrl: string): string {
+  const decoded = decodeHtmlEntities(rawUrl).trim();
+  if (!decoded) return "";
+  if (/^(?:data|blob|javascript|mailto|tel):/i.test(decoded) || decoded.startsWith("#")) {
+    return decoded;
+  }
+  if (decoded.startsWith("/api/jsm/knowledgebase/image")) {
+    return decoded;
+  }
+  if (decoded.startsWith("//")) {
+    return `https:${decoded}`;
+  }
+  if (decoded.startsWith("/")) {
+    if (
+      decoded.startsWith("/download/") ||
+      decoded.startsWith("/s/") ||
+      decoded.startsWith("/plugins/") ||
+      decoded.startsWith("/rest/api/")
+    ) {
+      return `${cleanBaseUrl}/wiki${decoded}`;
+    }
+    return `${cleanBaseUrl}${decoded}`;
+  }
+  if (
+    !/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(decoded) &&
+    (decoded.startsWith("download/") || decoded.startsWith("wiki/download/"))
+  ) {
+    return decoded.startsWith("wiki/")
+      ? `${cleanBaseUrl}/${decoded}`
+      : `${cleanBaseUrl}/wiki/${decoded}`;
+  }
+  return decoded;
+}
+
+function isProxyableAtlassianUrl(resolvedUrl: string, cleanBaseUrl: string): boolean {
+  if (!resolvedUrl || /^(?:data|blob):/i.test(resolvedUrl)) return false;
+  if (resolvedUrl.startsWith("/api/jsm/knowledgebase/image")) return false;
+  try {
+    const parsed = new URL(resolvedUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    const baseHost = new URL(cleanBaseUrl).hostname.toLowerCase();
+    return (
+      host === baseHost ||
+      host.endsWith(".atlassian.net") ||
+      host === "api.atlassian.com" ||
+      host === "api.media.atlassian.com" ||
+      host === "media-cdn.atlassian.com" ||
+      host.endsWith(".media.atlassian.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isLikelyImageResource(url: string, linkedContentType?: string | null): boolean {
+  if (linkedContentType) {
+    return linkedContentType.trim().toLowerCase().startsWith("image/");
+  }
+  if (!url) return true;
+  try {
+    const pathname = decodeURIComponent(new URL(url).pathname);
+    if (NON_IMAGE_EXTENSIONS.test(pathname)) {
+      return false;
+    }
+  } catch {
+    if (NON_IMAGE_EXTENSIONS.test(url.split(/[?#]/)[0])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function toFullResolutionUrl(resolvedUrl: string): string {
+  try {
+    const u = new URL(resolvedUrl);
+    u.pathname = u.pathname.replace(/\/thumbnails\//g, "/attachments/");
+    u.searchParams.delete("width");
+    u.searchParams.delete("height");
+    u.searchParams.delete("maxWidth");
+    u.searchParams.delete("maxHeight");
+    return u.toString();
+  } catch {
+    return resolvedUrl;
+  }
+}
+
+function buildProxyImageUrl(
+  rawUrl: string,
+  options: {
+    cleanBaseUrl: string;
+    forceFull?: boolean;
+    attId?: string | null;
+    pageId?: string | null;
+    isImage?: boolean;
+  }
+): string {
+  const { cleanBaseUrl, forceFull = false, attId, pageId, isImage = true } = options;
+  let resolved = resolveConfluenceUrl(rawUrl, cleanBaseUrl);
+  if (!resolved || resolved.startsWith("/api/jsm/knowledgebase/image")) {
+    return resolved;
+  }
+  const shouldConvertFull = forceFull && isImage;
+  if (shouldConvertFull) {
+    resolved = toFullResolutionUrl(resolved);
+  }
+
+  const params = new URLSearchParams();
+  params.set("url", resolved);
+  if (pageId && /^\d+$/.test(pageId.trim())) {
+    params.set("pageId", pageId.trim());
+  }
+  if (attId && /^(?:att)?\d+$/.test(attId.trim())) {
+    params.set("attId", attId.trim());
+  }
+  if (shouldConvertFull) {
+    params.set("full", "1");
+  }
+  return `/api/jsm/knowledgebase/image?${params.toString()}`;
+}
+
+function rewriteSrcsetValue(
+  rawSrcset: string,
+  options: {
+    cleanBaseUrl: string;
+    attId?: string | null;
+    pageId?: string | null;
+    isImage?: boolean;
+  }
+): string | null {
+  const decoded = decodeHtmlEntities(rawSrcset).trim();
+  if (!decoded) return null;
+
+  const entries = decoded
+    .split(/,(?=\s*(?:https?:\/\/|\/\/|\/|(?:wiki\/)?download\/))/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (entries.length === 0) return null;
+
+  const rewritten: string[] = [];
+  for (const entry of entries) {
+    const match = entry.match(/^(\S+)(?:\s+(\d+(?:\.\d+)?[wx]))?$/i);
+    if (!match) {
+      return null;
+    }
+    const [, candidateUrl, descriptor] = match;
+    const resolved = resolveConfluenceUrl(candidateUrl, options.cleanBaseUrl);
+    const finalUrl = isProxyableAtlassianUrl(resolved, options.cleanBaseUrl)
+      ? buildProxyImageUrl(resolved, { ...options, forceFull: false })
+      : resolved;
+    rewritten.push(descriptor ? `${finalUrl} ${descriptor}` : finalUrl);
+  }
+
+  return rewritten.join(", ");
+}
+
+function rewriteConfluenceArticleHtml(
+  rawHtml: string,
+  cleanBaseUrl: string,
+  articleId: string
+): string {
+  let html = rawHtml;
+
+  // 1. Rewrite all <img ...> tags accurately regardless of attribute order
+  html = html.replace(/<img\b([^>]*)>/gi, (fullMatch: string, rawInner: string) => {
+    const { attrs, selfClosing } = parseHtmlTagAttributes(rawInner);
+    if (attrs.length === 0) return fullMatch;
+
+    const getAttr = (nameLower: string): string | undefined =>
+      attrs.find((a) => a.nameLower === nameLower)?.value;
+
+    const setAttr = (name: string, value: string) => {
+      const lower = name.toLowerCase();
+      const existing = attrs.find((a) => a.nameLower === lower);
+      if (existing) {
+        existing.value = value;
+        existing.hasValue = true;
+      } else {
+        attrs.push({ name, nameLower: lower, value, hasValue: true });
+      }
+    };
+
+    const removeAttr = (nameLower: string) => {
+      const idx = attrs.findIndex((a) => a.nameLower === nameLower);
+      if (idx !== -1) attrs.splice(idx, 1);
+    };
+
+    const rawSrc = getAttr("src") || "";
+    const rawDataImageSrc = getAttr("data-image-src") || "";
+    const rawDataOriginalSrc = getAttr("data-original-src") || "";
+    const rawDataSrc = getAttr("data-src") || "";
+    const rawSrcset = getAttr("srcset") || "";
+
+    const linkedResourceId = getAttr("data-linked-resource-id");
+    const linkedResourceType = getAttr("data-linked-resource-type");
+    const linkedContentType = getAttr("data-linked-resource-content-type");
+    const defaultAlias = getAttr("data-linked-resource-default-alias") || "";
+
+    const urlForContainerScan = rawDataImageSrc || rawDataOriginalSrc || rawSrc || rawDataSrc;
+    const containerFromUrl = urlForContainerScan.match(
+      /\/download\/(?:attachments|thumbnails)\/(\d+)\//i
+    )?.[1];
+    const containerId =
+      getAttr("data-linked-resource-container-id") ||
+      containerFromUrl ||
+      (linkedResourceId ? articleId : undefined);
+
+    const isPlaceholderSrc =
+      !rawSrc ||
+      rawSrc === "about:blank" ||
+      (/^data:image\/(?:gif|svg\+xml)/i.test(rawSrc) &&
+        Boolean(rawDataImageSrc || rawDataOriginalSrc || rawDataSrc));
+
+    let effectiveSrc = isPlaceholderSrc
+      ? rawDataImageSrc || rawDataOriginalSrc || rawDataSrc || rawSrc
+      : rawSrc;
+
+    // Synthesize official REST download URL if src is completely absent on an attachment macro
+    if (
+      !effectiveSrc &&
+      linkedResourceId &&
+      containerId &&
+      (!linkedResourceType || linkedResourceType === "attachment")
+    ) {
+      const normalizedAttId = linkedResourceId.startsWith("att")
+        ? linkedResourceId
+        : `att${linkedResourceId}`;
+      effectiveSrc = `${cleanBaseUrl}/wiki/rest/api/content/${encodeURIComponent(
+        containerId
+      )}/child/attachment/${encodeURIComponent(normalizedAttId)}/download`;
+    }
+
+    const resolvedSrc = effectiveSrc
+      ? resolveConfluenceUrl(effectiveSrc, cleanBaseUrl)
+      : "";
+    const fullCandidate = rawDataImageSrc || rawDataOriginalSrc || effectiveSrc;
+    const resolvedFull = fullCandidate
+      ? resolveConfluenceUrl(fullCandidate, cleanBaseUrl)
+      : resolvedSrc;
+
+    const isImage = isLikelyImageResource(
+      resolvedFull || defaultAlias,
+      linkedContentType
+    );
+
+    let modified = false;
+
+    if (resolvedSrc && isProxyableAtlassianUrl(resolvedSrc, cleanBaseUrl)) {
+      const normalProxied = buildProxyImageUrl(resolvedSrc, {
+        cleanBaseUrl,
+        forceFull: false,
+        attId: linkedResourceId,
+        pageId: containerId,
+        isImage,
+      });
+      const fullProxied = buildProxyImageUrl(resolvedFull || resolvedSrc, {
+        cleanBaseUrl,
+        forceFull: isImage,
+        attId: linkedResourceId,
+        pageId: containerId,
+        isImage,
+      });
+      setAttr("src", normalProxied);
+      setAttr("data-full-src", fullProxied);
+      modified = true;
+    } else if (isPlaceholderSrc && resolvedSrc) {
+      setAttr("src", resolvedSrc);
+      modified = true;
+    }
+
+    for (const dataAttr of ["data-image-src", "data-original-src", "data-src"] as const) {
+      const val = getAttr(dataAttr);
+      if (val) {
+        const resolvedDataUrl = resolveConfluenceUrl(val, cleanBaseUrl);
+        if (isProxyableAtlassianUrl(resolvedDataUrl, cleanBaseUrl)) {
+          setAttr(
+            dataAttr,
+            buildProxyImageUrl(resolvedDataUrl, {
+              cleanBaseUrl,
+              forceFull: isImage,
+              attId: linkedResourceId,
+              pageId: containerId,
+              isImage,
+            })
+          );
+          modified = true;
+        }
+      }
+    }
+
+    if (rawSrcset) {
+      const rewrittenSrcset = rewriteSrcsetValue(rawSrcset, {
+        cleanBaseUrl,
+        attId: linkedResourceId,
+        pageId: containerId,
+        isImage,
+      });
+      if (rewrittenSrcset) {
+        setAttr("srcset", rewrittenSrcset);
+      } else {
+        removeAttr("srcset");
+      }
+      modified = true;
+    }
+
+    return modified ? serializeHtmlTag("img", attrs, selfClosing) : fullMatch;
+  });
+
+  // 2. Rewrite <source ... srcset="..."> tags inside <picture> blocks
+  html = html.replace(/<source\b([^>]*)>/gi, (fullMatch: string, rawInner: string) => {
+    const { attrs, selfClosing } = parseHtmlTagAttributes(rawInner);
+    const srcsetAttr = attrs.find((a) => a.nameLower === "srcset");
+    if (!srcsetAttr?.value) return fullMatch;
+
+    const rewritten = rewriteSrcsetValue(srcsetAttr.value, {
+      cleanBaseUrl,
+      isImage: true,
+    });
+    if (rewritten) {
+      srcsetAttr.value = rewritten;
+      return serializeHtmlTag("source", attrs, selfClosing);
+    }
+    return fullMatch;
+  });
+
+  // 3. Rewrite Confluence attachment / thumbnail anchor links so clicking them doesn't 404
+  html = html.replace(/<a\b([^>]*)>/gi, (fullMatch: string, rawInner: string) => {
+    const { attrs, selfClosing } = parseHtmlTagAttributes(rawInner);
+    const hrefAttr = attrs.find((a) => a.nameLower === "href");
+    if (!hrefAttr?.value) return fullMatch;
+
+    if (!/(?:\/wiki)?\/download\/(?:attachments|thumbnails)\//i.test(hrefAttr.value)) {
+      return fullMatch;
+    }
+
+    const resolvedHref = resolveConfluenceUrl(hrefAttr.value, cleanBaseUrl);
+    if (!isProxyableAtlassianUrl(resolvedHref, cleanBaseUrl)) {
+      return fullMatch;
+    }
+
+    const linkedResourceId = attrs.find(
+      (a) => a.nameLower === "data-linked-resource-id"
+    )?.value;
+    const containerFromUrl = resolvedHref.match(
+      /\/download\/(?:attachments|thumbnails)\/(\d+)\//i
+    )?.[1];
+    const containerId =
+      attrs.find((a) => a.nameLower === "data-linked-resource-container-id")?.value ||
+      containerFromUrl;
+
+    // For anchor clicks/downloads, always point to the full attachment rather than a thumbnail
+    hrefAttr.value = buildProxyImageUrl(resolvedHref, {
+      cleanBaseUrl,
+      forceFull: true,
+      attId: linkedResourceId,
+      pageId: containerId,
+      isImage: true,
+    });
+
+    return serializeHtmlTag("a", attrs, selfClosing);
+  });
+
+  return html;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams;
@@ -31,8 +465,8 @@ export async function GET(request: NextRequest) {
       }, { status: 501 });
     }
 
-    const cleanBaseUrl = rawBaseUrl.replace(/\/+$/, "").replace(/\/wiki$/, "");
-    const basicAuthHeader = `Basic ${Buffer.from(`${JIRA_USER_EMAIL}:${JIRA_API_TOKEN}`).toString("base64")}`;
+    const cleanBaseUrl = rawBaseUrl.trim().replace(/\/+$/, "").replace(/\/wiki$/, "");
+    const basicAuthHeader = `Basic ${Buffer.from(`${JIRA_USER_EMAIL.trim()}:${JIRA_API_TOKEN.trim()}`).toString("base64")}`;
 
     // Check if Confluence Folder Lock is active
     const folderLock = getConfluenceFolderLockContext(serviceDeskId);
@@ -157,60 +591,7 @@ export async function GET(request: NextRequest) {
     const title = data.title || "Knowledge Base Article";
 
     // --- REWRITE IMAGE & ATTACHMENT URLS FOR INTERNAL IMAGE PROXY ---
-    // Proxy image URL through local backend endpoint
-    const proxyImageUrl = (rawUrl: string, forceFull: boolean = false) => {
-      let fullUrl = rawUrl;
-      // If URL is relative, prepend base URL
-      if (fullUrl.startsWith("/")) {
-        fullUrl = `${cleanBaseUrl}${fullUrl}`;
-      }
-      if (forceFull) {
-        fullUrl = fullUrl
-          .replace(/\/thumbnails\//g, "/attachments/")
-          .replace(/([?&])(width|height|maxWidth|maxHeight)=\d+(&?)/gi, "$1")
-          .replace(/[?&]$/, "");
-      }
-      return `/api/jsm/knowledgebase/image?url=${encodeURIComponent(fullUrl)}${forceFull ? "&full=1" : ""}`;
-    };
-
-    // 1. Rewrite <img ... src="..." ...> tags to add data-full-src and proxy src
-    htmlContent = htmlContent.replace(
-      /<img\b([^>]*?)src=["']([^"']+)["']([^>]*?)>/gi,
-      (match: string, pre: string, src: string, post: string) => {
-        // Only rewrite Atlassian / wiki images
-        if (
-          src.startsWith("/") ||
-          src.includes(".atlassian.net") ||
-          src.includes(cleanBaseUrl)
-        ) {
-          const fullProxied = proxyImageUrl(src, true);
-          const normalProxied = proxyImageUrl(src, false);
-          return `<img ${pre}src="${normalProxied}" data-full-src="${fullProxied}" ${post}>`;
-        }
-        return match;
-      }
-    );
-
-    // 2. Rewrite any data-image-src or data-original-src attributes
-    htmlContent = htmlContent.replace(
-      /\b(data-image-src|data-original-src)=["']([^"']+)["']/gi,
-      (match: string, attr: string, val: string) => {
-        if (
-          val.startsWith("/") ||
-          val.includes(".atlassian.net") ||
-          val.includes(cleanBaseUrl)
-        ) {
-          return `${attr}="${proxyImageUrl(val, true)}"`;
-        }
-        return match;
-      }
-    );
-
-    // 3. Rewrite thumbnail / attachment anchor links so clicking them doesn't 404
-    htmlContent = htmlContent.replace(
-      /\bhref=["']([^"']*(?:\/wiki\/download\/(?:attachments|thumbnails)\/)[^"']*)["']/gi,
-      (match: string, href: string) => `href="${proxyImageUrl(href, true)}"`
-    );
+    htmlContent = rewriteConfluenceArticleHtml(htmlContent, cleanBaseUrl, String(articleId));
 
     // Scan Confluence labels for an rt-{id} tag (e.g. 'rt-45')
     let mappedRequestTypeId = null;

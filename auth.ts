@@ -3,9 +3,24 @@ import Atlassian from "next-auth/providers/atlassian";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import type { JWT } from "next-auth/jwt";
 
+interface RefreshedTokenFields {
+  accessToken?: string;
+  expiresAt?: number;
+  refreshToken?: string;
+  error?: JWT["error"];
+}
+
+const REFRESH_DEDUPE_GRACE_MS = 60_000;
+const refreshRotationCache = new Map<
+  string,
+  { promise: Promise<RefreshedTokenFields>; expiresAt: number }
+>();
+
 /**
  * Refreshes an expired Atlassian OAuth access token using the stored refresh token.
- * Note: Atlassian employs rotating refresh tokens, so we update both accessToken and refreshToken.
+ * Note: Atlassian employs one-time rotating refresh tokens. Concurrent requests
+ * (such as an article loading 10+ proxied images simultaneously right when the token expires)
+ * share the in-flight/recent rotation result to prevent invalid_grant 401 races.
  */
 async function refreshAccessToken(token: JWT): Promise<JWT> {
   const clientId =
@@ -13,47 +28,71 @@ async function refreshAccessToken(token: JWT): Promise<JWT> {
   const clientSecret =
     process.env.AUTH_ATLASSIAN_SECRET || process.env.ATLASSIAN_CLIENT_SECRET;
 
-  if (!token.refreshToken || !clientId || !clientSecret) {
+  const refreshKey = token.refreshToken;
+  if (!refreshKey || !clientId || !clientSecret) {
     return {
       ...token,
       error: "MissingRefreshTokenOrCredentials",
     };
   }
 
-  try {
-    const response = await fetch("https://auth.atlassian.com/oauth/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        grant_type: "refresh_token",
-        client_id: clientId,
-        client_secret: clientSecret,
-        refresh_token: token.refreshToken,
-      }),
-    });
-
-    const refreshedTokens = await response.json();
-
-    if (!response.ok) {
-      throw refreshedTokens;
+  const now = Date.now();
+  for (const [key, entry] of refreshRotationCache.entries()) {
+    if (entry.expiresAt <= now) {
+      refreshRotationCache.delete(key);
     }
-
-    return {
-      ...token,
-      accessToken: refreshedTokens.access_token,
-      expiresAt: Math.floor(
-        Date.now() / 1000 + (refreshedTokens.expires_in || 3600),
-      ),
-      refreshToken: refreshedTokens.refresh_token ?? token.refreshToken,
-      error: undefined,
-    };
-  } catch (error: unknown) {
-    console.error("Error refreshing Atlassian access token:", error);
-    return {
-      ...token,
-      error: "RefreshAccessTokenError",
-    };
   }
+
+  let cached = refreshRotationCache.get(refreshKey);
+  if (!cached) {
+    const promise = (async (): Promise<RefreshedTokenFields> => {
+      try {
+        const response = await fetch("https://auth.atlassian.com/oauth/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            grant_type: "refresh_token",
+            client_id: clientId,
+            client_secret: clientSecret,
+            refresh_token: refreshKey,
+          }),
+        });
+
+        const refreshedTokens = await response.json();
+
+        if (!response.ok) {
+          throw refreshedTokens;
+        }
+
+        return {
+          accessToken: refreshedTokens.access_token,
+          expiresAt: Math.floor(
+            Date.now() / 1000 + (refreshedTokens.expires_in || 3600),
+          ),
+          refreshToken: refreshedTokens.refresh_token ?? refreshKey,
+          error: undefined,
+        };
+      } catch (error: unknown) {
+        console.error("Error refreshing Atlassian access token:", error);
+        refreshRotationCache.delete(refreshKey);
+        return {
+          error: "RefreshAccessTokenError",
+        };
+      }
+    })();
+
+    cached = {
+      promise,
+      expiresAt: now + REFRESH_DEDUPE_GRACE_MS,
+    };
+    refreshRotationCache.set(refreshKey, cached);
+  }
+
+  const refreshedFields = await cached.promise;
+  return {
+    ...token,
+    ...refreshedFields,
+  };
 }
 
 /**
