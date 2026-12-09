@@ -31,6 +31,7 @@ export default function RootLayout({
     <html
       data-scroll-behavior="smooth"
       lang="en"
+      suppressHydrationWarning
       className={`${roboto.variable} ${robotoMono.variable} ${roboto.className} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-slate-50 text-slate-900 selection:bg-blue-500 selection:text-white font-sans">
