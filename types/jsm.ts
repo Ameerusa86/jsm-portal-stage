@@ -263,6 +263,7 @@ export interface TicketCommentItem {
     isAgent?: boolean;
   };
   body: string;
+  bodyHtml?: string;
   created: string;
   isPublic?: boolean;
   attachments?: TicketAttachment[];
@@ -273,6 +274,7 @@ export interface TicketDetail {
   key: string;
   summary: string;
   description?: string | null;
+  descriptionHtml?: string | null;
   status: string;
   statusCategory?: "NEW" | "INDETERMINATE" | "DONE" | string;
   type: string;

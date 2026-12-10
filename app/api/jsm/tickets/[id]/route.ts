@@ -13,6 +13,7 @@ import {
 interface JsmAttachmentRaw {
   filename?: string;
   author?: {
+    accountId?: string;
     displayName?: string;
     avatarUrls?: Record<string, string>;
   };
@@ -63,6 +64,7 @@ interface JsmRequestResponse {
     statusDate?: { iso8601?: string; friendly?: string };
   };
   reporter?: {
+    accountId?: string;
     displayName?: string;
     emailAddress?: string;
     avatarUrls?: Record<string, string>;
@@ -90,8 +92,12 @@ interface JsmStatusResponse {
 interface JsmCommentItem {
   id?: string;
   body?: string;
+  renderedBody?: {
+    html?: string;
+  };
   created?: { iso8601?: string; friendly?: string } | string;
   author?: {
+    accountId?: string;
     displayName?: string;
     emailAddress?: string;
     avatarUrls?: Record<string, string>;
@@ -113,6 +119,7 @@ interface JiraAttachmentRaw {
   size?: number;
   created?: string;
   author?: {
+    accountId?: string;
     displayName?: string;
     avatarUrls?: Record<string, string>;
   };
@@ -147,11 +154,13 @@ interface JiraIssueFields {
   customfield_10002?: JsmParticipantRaw[];
   priority?: { name?: string; iconUrl?: string };
   reporter?: {
+    accountId?: string;
     displayName?: string;
     emailAddress?: string;
     avatarUrls?: Record<string, string>;
   };
   assignee?: {
+    accountId?: string;
     displayName?: string;
     emailAddress?: string;
     avatarUrls?: Record<string, string>;
@@ -162,25 +171,476 @@ interface JiraIssueFields {
   attachment?: JiraAttachmentRaw[];
 }
 
-function stripHtmlToText(html: string): string {
-  return html
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
-    .replace(/<li[^>]*>/gi, "• ")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  ndash: "–",
+  mdash: "—",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+  bull: "•",
+  hellip: "…",
+  rarr: "→",
+  larr: "←",
+  copy: "©",
+  reg: "®",
+  trade: "™",
+};
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&([a-zA-Z]+);/g, (full, name) => {
+      const lower = name.toLowerCase();
+      return lower in NAMED_HTML_ENTITIES ? NAMED_HTML_ENTITIES[lower] : full;
+    });
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * Collects any raw Atlassian accountId / user tokens from strings so they can be
+ * batch-resolved to real display names if Jira left raw wiki markup unexpanded.
+ */
+function collectUnresolvedAccountIds(
+  input: string | undefined | null,
+  knownMap: Map<string, string>,
+  targetSet: Set<string>
+): void {
+  if (!input) return;
+
+  const patterns = [
+    /\[~accountid:([^\]]+)\]/gi,
+    /\[~([a-zA-Z0-9:_-]{6,})\]/g,
+    /\{\s*user(?:\s*id)?\s*:\s*([a-zA-Z0-9:_-]{5,})\s*\}/gi,
+  ];
+
+  for (const regex of patterns) {
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(input)) !== null) {
+      const id = match[1]?.trim();
+      if (id && !knownMap.has(id)) {
+        targetSet.add(id);
+      }
+    }
+  }
+}
+
+/**
+ * Replaces raw `[~accountid:...]`, `[~...]`, and `{user ID: ...}` tokens with
+ * `@DisplayName` (when resolved) instead of exposing internal user IDs.
+ */
+function replaceAccountIdTokens(
+  input: string,
+  userMap: Map<string, string>,
+  asHtmlMention = false
+): string {
+  if (!input) return input;
+
+  const formatMention = (rawId: string): string => {
+    const cleanId = rawId.trim();
+    const resolved = userMap.get(cleanId);
+    const label = resolved ? `@${resolved}` : "User";
+    return asHtmlMention
+      ? `<span class="jira-mention">${escapeHtml(label)}</span>`
+      : label;
+  };
+
+  return input
+    .replace(/\[~accountid:([^\]]+)\]/gi, (_m, id: string) =>
+      formatMention(id)
+    )
+    .replace(/\[~([a-zA-Z0-9:_-]{6,})\]/g, (_m, id: string) =>
+      formatMention(id)
+    )
+    .replace(
+      /\{\s*user(?:\s*id)?\s*:\s*([a-zA-Z0-9:_-]{5,})\s*\}/gi,
+      (_m, id: string) => formatMention(id)
+    );
+}
+
+/**
+ * Strips Jira v2 Wiki Markup macros (`{color:#333}`, `{panel}`, `{noformat}`,
+ * `{code}`, `{quote}`, `!image.png|thumbnail!`, `[Label|url]`, etc.) from plain text.
+ */
+function cleanJiraWikiMarkupText(
+  raw: string,
+  userMap: Map<string, string>
+): string {
+  if (!raw) return "";
+
+  let text = replaceAccountIdTokens(raw, userMap, false);
+
+  text = text
+    // Strip {color:#333}, {color}, {bgColor:...}, {coloe:...}
+    .replace(/\{(?:color|coloe|bgcolor)(?::[^}\r\n]*)?\}/gi, "")
+    // Convert {status:...|title=Approved|...} lozenge macro
+    .replace(
+      /\{status:[^}\r\n]*title=([^|}\r\n]+)[^}\r\n]*\}/gi,
+      "[$1]"
+    )
+    // Convert {panel:title=Header|...} to readable header line, strip closing/bare {panel}
+    .replace(
+      /\{panel:(?:[^}\r\n]*\|)?title=([^|}\r\n]+)(?:\|[^}\r\n]*)?\}/gi,
+      "\n$1:\n"
+    )
+    .replace(/\{panel(?::[^}\r\n]*)?\}/gi, "\n")
+    // Strip {code}, {code:java}, {noformat}, {quote}, {anchor:...}, {adf}
+    .replace(/\{(?:code|noformat|quote|anchor|adf)(?::[^}\r\n]*)?\}/gi, "\n")
+    .replace(/\{\/adf\}/gi, "\n")
+    // Strip inline wiki attachment tags like !screenshot.png|width=600,height=400!
+    .replace(/!([^!\s|\r\n]+\.[a-zA-Z0-9]{2,5})(?:\|[^!\r\n]*)?!/g, "")
+    // Convert wiki links [Label|https://...] and [mailto:...]
+    .replace(
+      /\[([^\]|\r\n]+)\|(https?:\/\/[^\]\r\n]+)\]/g,
+      (_m, label: string, url: string) =>
+        label.trim() === url.trim() ? url.trim() : `${label.trim()} (${url.trim()})`
+    )
+    .replace(
+      /\[([^\]|\r\n]+)\|mailto:([^\]\r\n]+)\]/gi,
+      "$1 ($2)"
+    )
+    .replace(/\[mailto:([^\]\r\n]+)\]/gi, "$1")
+    .replace(/\[(https?:\/\/[^\]\r\n]+)\]/g, "$1")
+    // Headings h1. - h6. and bq.
+    .replace(/^[ \t]*h[1-6]\.[ \t]+/gm, "")
+    .replace(/^[ \t]*bq\.[ \t]+/gm, "“")
+    // Wiki bullets (* item, ** item)
+    .replace(/^[ \t]*\*{1,4}[ \t]+/gm, "• ")
+    // Bold *label*, monospace {{code}}, forced line break \\
+    .replace(/\*([^*\r\n]+)\*/g, "$1")
+    .replace(/\{\{([^}\r\n]+)\}\}/g, "$1")
+    .replace(/\\\\/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return text;
+}
+
+/**
+ * Converts raw Jira Wiki Markup into basic semantic HTML prior to strict sanitization.
+ */
+function wikiMarkupToHtml(
+  rawWiki: string,
+  userMap: Map<string, string>
+): string {
+  if (!rawWiki) return "";
+
+  // First escape raw HTML characters so untrusted wiki text cannot inject tags
+  let html = escapeHtml(rawWiki);
+
+  // Resolve user mentions into mention spans
+  html = replaceAccountIdTokens(html, userMap, true);
+
+  // Handle code/noformat blocks
+  html = html.replace(
+    /\{(?:code|noformat)(?::[^}\r\n]*)?\}([\s\S]*?)\{(?:code|noformat)\}/gi,
+    (_m, code: string) => `<pre><code>${code.trim()}</code></pre>`
+  );
+
+  // Handle quote blocks
+  html = html.replace(
+    /\{quote\}([\s\S]*?)\{quote\}/gi,
+    (_m, body: string) => `<blockquote>${body.trim()}</blockquote>`
+  );
+
+  // Handle panels
+  html = html.replace(
+    /\{panel:(?:[^}\r\n]*\|)?title=([^|}\r\n]+)(?:\|[^}\r\n]*)?\}([\s\S]*?)\{panel\}/gi,
+    (_m, title: string, body: string) =>
+      `<blockquote><strong>${title.trim()}</strong><br />${body.trim()}</blockquote>`
+  );
+  html = html.replace(
+    /\{panel(?::[^}\r\n]*)?\}([\s\S]*?)\{panel\}/gi,
+    (_m, body: string) => `<blockquote>${body.trim()}</blockquote>`
+  );
+
+  // Strip remaining {color:...}, {panel}, {code}, {noformat}, {quote}, {adf} tags
+  html = html
+    .replace(/\{(?:color|coloe|bgcolor)(?::[^}\r\n]*)?\}/gi, "")
+    .replace(
+      /\{status:[^}\r\n]*title=([^|}\r\n]+)[^}\r\n]*\}/gi,
+      "<strong>[$1]</strong>"
+    )
+    .replace(/\{(?:panel|code|noformat|quote|anchor|adf)(?::[^}\r\n]*)?\}/gi, "")
+    .replace(/\{\/adf\}/gi, "")
+    // Strip !image.png|thumbnail! tags (attachments are shown in the Attachments gallery)
+    .replace(/!([^!\s|\r\n]+\.[a-zA-Z0-9]{2,5})(?:\|[^!\r\n]*)?!/g, "");
+
+  // Links: [Label|https://...] and [https://...] and [mailto:...]
+  html = html
+    .replace(
+      /\[([^\]|\r\n]+)\|((?:https?:\/\/|mailto:)[^\]\r\n]+)\]/gi,
+      '<a href="$2">$1</a>'
+    )
+    .replace(
+      /\[((?:https?:\/\/|mailto:)[^\]\r\n]+)\]/gi,
+      '<a href="$1">$1</a>'
+    );
+
+  // Headings, blockquotes, lists, bold, monospace
+  html = html
+    .replace(/^[ \t]*h([1-6])\.[ \t]+(.+)$/gm, "<h$1>$2</h$1>")
+    .replace(/^[ \t]*bq\.[ \t]+(.+)$/gm, "<blockquote>$1</blockquote>")
+    .replace(/^[ \t]*\*{1,4}[ \t]+(.+)$/gm, "• $1")
+    .replace(/\*([^*\r\n]+)\*/g, "<strong>$1</strong>")
+    .replace(/\{\{([^}\r\n]+)\}\}/g, "<code>$1</code>")
+    .replace(/\\\\/g, "<br />")
+    .replace(/\r?\n/g, "<br />");
+
+  return html;
+}
+
+const ALLOWED_SIMPLE_TAGS = new Set([
+  "p",
+  "strong",
+  "b",
+  "em",
+  "i",
+  "u",
+  "s",
+  "code",
+  "pre",
+  "ul",
+  "ol",
+  "li",
+  "blockquote",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "table",
+  "thead",
+  "tbody",
+  "tr",
+  "th",
+  "td",
+]);
+
+/**
+ * Strictly sanitizes Jira rendered HTML using a zero-attribute tag reconstructor:
+ * - Converts Jira `<a class="user-hover">` user links into `@DisplayName` pills.
+ * - Strips residual `{color:#333}` / `[~accountid:...]` wiki macros from text nodes.
+ * - Rewrites Jira attachment `<img>` tags to the authenticated portal proxy URL.
+ * - Strips all `<script>`, `<style>`, inline colors/fonts, event handlers, and unsafe URLs.
+ */
+function sanitizeJiraHtml(
+  rawHtml: string,
+  ticketKey: string,
+  validAttachmentIds: Set<string>,
+  userMap: Map<string, string>
+): string {
+  if (!rawHtml) return "";
+
+  let pre = rawHtml
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "");
+
+  // Convert Jira rendered user-hover mention anchors into mention tokens before tokenizing
+  pre = pre.replace(
+    /<a\b[^>]*class=["'][^"']*user-hover[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi,
+    (fullTag, innerHtml: string) => {
+      const innerText = decodeHtmlEntities(
+        innerHtml.replace(/<[^>]+>/g, "")
+      ).trim();
+      const relMatch =
+        fullTag.match(/\brel=["']([^"']+)["']/i) ||
+        fullTag.match(/\bdata-account-id=["']([^"']+)["']/i);
+      const relId = relMatch?.[1]?.trim() || "";
+
+      let display = innerText;
+      if (
+        (!display || display === relId || /^[0-9a-f:-]{10,}$/i.test(display)) &&
+        relId &&
+        userMap.has(relId)
+      ) {
+        display = userMap.get(relId)!;
+      }
+      if (!display) {
+        display = "User";
+      }
+      const cleanName = display.startsWith("@") ? display : `@${display}`;
+      return `<span class="jira-mention">${escapeHtml(cleanName)}</span>`;
+    }
+  );
+
+  const encodedTicketKey = encodeURIComponent(ticketKey);
+  const tagRegex = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z0-9]+)((?:\s+[^>]*?)?)(\/?)>/g;
+
+  const out: string[] = [];
+  let lastIndex = 0;
+  const anchorOpenStack: boolean[] = [];
+  const spanOpenStack: boolean[] = [];
+
+  const cleanTextNode = (segment: string): string => {
+    if (!segment) return "";
+    const decoded = decodeHtmlEntities(segment);
+    // Resolve any raw accountId mentions & strip any residual {color:...} wiki macros
+    const withUsers = replaceAccountIdTokens(decoded, userMap, false);
+    const stripped = withUsers
+      .replace(/\{(?:color|coloe|bgcolor)(?::[^}\r\n]*)?\}/gi, "")
+      .replace(/\{(?:panel|code|noformat|quote|anchor|adf)(?::[^}\r\n]*)?\}/gi, "")
+      .replace(/\{\/adf\}/gi, "")
+      .replace(/!([^!\s|\r\n]+\.[a-zA-Z0-9]{2,5})(?:\|[^!\r\n]*)?!/g, "");
+    return escapeHtml(stripped);
+  };
+
+  let match: RegExpExecArray | null;
+  while ((match = tagRegex.exec(pre)) !== null) {
+    if (match.index > lastIndex) {
+      out.push(cleanTextNode(pre.slice(lastIndex, match.index)));
+    }
+    lastIndex = tagRegex.lastIndex;
+
+    const full = match[0];
+    if (full.startsWith("<!--")) continue;
+
+    const isClosing = match[1] === "/";
+    const tag = (match[2] || "").toLowerCase();
+    const attrs = match[3] || "";
+
+    if (tag === "br") {
+      if (!isClosing) out.push("<br />");
+      continue;
+    }
+
+    if (tag === "hr") {
+      if (!isClosing) out.push("<hr />");
+      continue;
+    }
+
+    if (tag === "div") {
+      // Turn div boundaries into line breaks/paragraphs without preserving noisy classes/styles
+      out.push(isClosing ? "</p>" : "<p>");
+      continue;
+    }
+
+    if (tag === "span") {
+      if (!isClosing) {
+        const isMention = /\bclass=["']jira-mention["']/i.test(attrs);
+        spanOpenStack.push(isMention);
+        if (isMention) {
+          out.push('<span class="jira-mention">');
+        }
+      } else {
+        const wasMention = spanOpenStack.pop();
+        if (wasMention) {
+          out.push("</span>");
+        }
+      }
+      continue;
+    }
+
+    if (tag === "a") {
+      if (!isClosing) {
+        const hrefMatch =
+          attrs.match(/\bhref\s*=\s*"([^"]+)"/i) ||
+          attrs.match(/\bhref\s*=\s*'([^']+)'/i);
+        const rawHref = hrefMatch
+          ? decodeHtmlEntities(hrefMatch[1]).trim()
+          : "";
+        const isSafeUrl = /^(?:https?:\/\/|mailto:)/i.test(rawHref);
+        anchorOpenStack.push(isSafeUrl);
+        if (isSafeUrl) {
+          out.push(
+            `<a href="${escapeHtml(
+              rawHref
+            )}" target="_blank" rel="noopener noreferrer">`
+          );
+        }
+      } else {
+        const wasEmitted = anchorOpenStack.pop();
+        if (wasEmitted) {
+          out.push("</a>");
+        }
+      }
+      continue;
+    }
+
+    if (tag === "img") {
+      if (!isClosing) {
+        const srcMatch =
+          attrs.match(/\bsrc\s*=\s*"([^"]+)"/i) ||
+          attrs.match(/\bsrc\s*=\s*'([^']+)'/i);
+        const rawSrc = srcMatch ? decodeHtmlEntities(srcMatch[1]) : "";
+        const attId = extractAttachmentIdFromUrl(rawSrc);
+        if (attId && validAttachmentIds.has(attId)) {
+          const proxyUrl = `/api/jsm/tickets/${encodedTicketKey}/attachment/${encodeURIComponent(
+            attId
+          )}`;
+          out.push(
+            `<a href="${proxyUrl}" target="_blank" rel="noopener noreferrer"><img src="${proxyUrl}" alt="Attachment" loading="lazy" /></a>`
+          );
+        }
+      }
+      continue;
+    }
+
+    if (ALLOWED_SIMPLE_TAGS.has(tag)) {
+      out.push(isClosing ? `</${tag}>` : `<${tag}>`);
+    }
+  }
+
+  if (lastIndex < pre.length) {
+    out.push(cleanTextNode(pre.slice(lastIndex)));
+  }
+
+  while (spanOpenStack.length > 0) {
+    if (spanOpenStack.pop()) out.push("</span>");
+  }
+  while (anchorOpenStack.length > 0) {
+    if (anchorOpenStack.pop()) out.push("</a>");
+  }
+
+  return out
+    .join("")
+    .replace(/<p>\s*<\/p>/g, "")
+    .replace(/(?:<br \/>\s*){3,}/g, "<br /><br />")
     .trim();
 }
 
-function adfToPlainText(node: unknown): string {
+function htmlToPlainText(
+  html: string,
+  userMap: Map<string, string>
+): string {
+  if (!html) return "";
+  const textWithBreaks = html
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|blockquote|pre|h[1-6])>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "• ")
+    .replace(/<t[dh][^>]*>/gi, " ")
+    .replace(/<[^>]+>/g, "");
+
+  const decoded = decodeHtmlEntities(textWithBreaks);
+  return cleanJiraWikiMarkupText(decoded, userMap);
+}
+
+function adfToPlainText(node: unknown, userMap: Map<string, string>): string {
   if (!node) return "";
-  if (typeof node === "string") return node;
+  if (typeof node === "string") return cleanJiraWikiMarkupText(node, userMap);
   if (typeof node !== "object") return String(node);
 
   const obj = node as {
@@ -197,7 +657,15 @@ function adfToPlainText(node: unknown): string {
     return "\n";
   }
   if (obj.type === "mention") {
-    return String(obj.attrs?.text || "@user");
+    const id = String(obj.attrs?.id || "").trim();
+    const textAttr = String(obj.attrs?.text || "").trim();
+    if (textAttr && textAttr !== id) {
+      return textAttr.startsWith("@") ? textAttr : `@${textAttr}`;
+    }
+    if (id && userMap.has(id)) {
+      return `@${userMap.get(id)}`;
+    }
+    return textAttr || "@User";
   }
   if (obj.type === "inlineCard" || obj.type === "blockCard") {
     return String(obj.attrs?.url || "");
@@ -208,7 +676,7 @@ function adfToPlainText(node: unknown): string {
   if (obj.type === "bulletList") {
     return (
       children
-        .map((item) => `• ${adfToPlainText(item).trim()}`)
+        .map((item) => `• ${adfToPlainText(item, userMap).trim()}`)
         .filter((line) => line !== "•")
         .join("\n") + "\n\n"
     );
@@ -217,24 +685,31 @@ function adfToPlainText(node: unknown): string {
   if (obj.type === "orderedList") {
     return (
       children
-        .map((item, idx) => `${idx + 1}. ${adfToPlainText(item).trim()}`)
+        .map(
+          (item, idx) => `${idx + 1}. ${adfToPlainText(item, userMap).trim()}`
+        )
         .join("\n") + "\n\n"
     );
   }
 
   if (obj.type === "listItem") {
-    return children.map(adfToPlainText).join("").trim();
+    return children
+      .map((c) => adfToPlainText(c, userMap))
+      .join("")
+      .trim();
   }
 
   if (obj.type === "codeBlock") {
-    const code = children.map(adfToPlainText).join("");
+    const code = children.map((c) => adfToPlainText(c, userMap)).join("");
     return code ? `${code}\n\n` : "";
   }
 
   if (obj.type === "tableRow") {
     return (
       children
-        .map((cell) => adfToPlainText(cell).replace(/\n+/g, " ").trim())
+        .map((cell) =>
+          adfToPlainText(cell, userMap).replace(/\n+/g, " ").trim()
+        )
         .join(" | ") + "\n"
     );
   }
@@ -245,46 +720,150 @@ function adfToPlainText(node: unknown): string {
     obj.type === "blockquote" ||
     obj.type === "panel"
   ) {
-    const inner = children.map(adfToPlainText).join("").trim();
+    const inner = children
+      .map((c) => adfToPlainText(c, userMap))
+      .join("")
+      .trim();
     return inner ? `${inner}\n\n` : "";
   }
 
-  return children
-    .map(adfToPlainText)
+  const rawJoined = children
+    .map((c) => adfToPlainText(c, userMap))
     .join("")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+
+  return cleanJiraWikiMarkupText(rawJoined, userMap);
 }
 
+function adfToHtml(node: unknown, userMap: Map<string, string>): string {
+  if (!node) return "";
+  if (typeof node === "string") {
+    return wikiMarkupToHtml(node, userMap);
+  }
+  if (typeof node !== "object") return escapeHtml(String(node));
+
+  const obj = node as {
+    type?: string;
+    text?: string;
+    marks?: Array<{ type?: string; attrs?: Record<string, unknown> }>;
+    attrs?: Record<string, unknown>;
+    content?: unknown[];
+  };
+
+  if (obj.type === "text") {
+    let textHtml = wikiMarkupToHtml(obj.text || "", userMap);
+    for (const mark of obj.marks || []) {
+      if (mark.type === "strong") textHtml = `<strong>${textHtml}</strong>`;
+      else if (mark.type === "em") textHtml = `<em>${textHtml}</em>`;
+      else if (mark.type === "code") textHtml = `<code>${textHtml}</code>`;
+      else if (mark.type === "underline") textHtml = `<u>${textHtml}</u>`;
+      else if (mark.type === "strike") textHtml = `<s>${textHtml}</s>`;
+      else if (mark.type === "link" && typeof mark.attrs?.href === "string") {
+        textHtml = `<a href="${escapeHtml(mark.attrs.href)}">${textHtml}</a>`;
+      }
+    }
+    return textHtml;
+  }
+
+  if (obj.type === "hardBreak") return "<br />";
+
+  if (obj.type === "mention") {
+    const id = String(obj.attrs?.id || "").trim();
+    const textAttr = String(obj.attrs?.text || "").trim();
+    let label = textAttr;
+    if ((!label || label === id) && id && userMap.has(id)) {
+      label = `@${userMap.get(id)}`;
+    }
+    if (!label) label = "@User";
+    if (!label.startsWith("@")) label = `@${label}`;
+    return `<span class="jira-mention">${escapeHtml(label)}</span>`;
+  }
+
+  if (obj.type === "inlineCard" || obj.type === "blockCard") {
+    const url = String(obj.attrs?.url || "").trim();
+    return url ? `<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>` : "";
+  }
+
+  const childrenHtml = (Array.isArray(obj.content) ? obj.content : [])
+    .map((child) => adfToHtml(child, userMap))
+    .join("");
+
+  switch (obj.type) {
+    case "paragraph":
+      return `<p>${childrenHtml}</p>`;
+    case "heading": {
+      const lvl = Math.min(Math.max(Number(obj.attrs?.level) || 3, 1), 6);
+      return `<h${lvl}>${childrenHtml}</h${lvl}>`;
+    }
+    case "bulletList":
+      return `<ul>${childrenHtml}</ul>`;
+    case "orderedList":
+      return `<ol>${childrenHtml}</ol>`;
+    case "listItem":
+      return `<li>${childrenHtml}</li>`;
+    case "blockquote":
+    case "panel":
+      return `<blockquote>${childrenHtml}</blockquote>`;
+    case "codeBlock":
+      return `<pre><code>${childrenHtml}</code></pre>`;
+    case "rule":
+      return "<hr />";
+    case "table":
+      return `<table><tbody>${childrenHtml}</tbody></table>`;
+    case "tableRow":
+      return `<tr>${childrenHtml}</tr>`;
+    case "tableHeader":
+      return `<th>${childrenHtml}</th>`;
+    case "tableCell":
+      return `<td>${childrenHtml}</td>`;
+    default:
+      return childrenHtml;
+  }
+}
+
+/**
+ * Formats JSM `requestFieldValues` items, preferring Jira's rendered HTML
+ * (`renderedValue.html`) over raw v2 wiki markup strings (`{color:#333}`, `[~accountid:...]`).
+ */
 function formatRequestFieldValue(
   value: unknown,
-  renderedHtml?: string
+  renderedHtml: string | undefined,
+  userMap: Map<string, string>
 ): string {
+  // 1. Prefer Jira's rendered HTML when present so wiki markup and user IDs are already resolved
+  if (renderedHtml && renderedHtml.trim()) {
+    const fromRendered = htmlToPlainText(renderedHtml, userMap);
+    if (fromRendered) {
+      return fromRendered;
+    }
+  }
+
   if (value === null || value === undefined) {
-    return renderedHtml ? stripHtmlToText(renderedHtml) : "";
+    return "";
   }
   if (typeof value === "string") {
-    return value.trim();
+    return cleanJiraWikiMarkupText(value, userMap);
   }
   if (typeof value === "number" || typeof value === "boolean") {
     return String(value);
   }
   if (Array.isArray(value)) {
     const parts = value
-      .map((item) => formatRequestFieldValue(item))
+      .map((item) => formatRequestFieldValue(item, undefined, userMap))
       .filter(Boolean);
     return parts.join(", ");
   }
   if (typeof value === "object") {
     const rec = value as Record<string, unknown>;
     if (rec.type === "doc") {
-      return adfToPlainText(rec);
+      return adfToPlainText(rec, userMap);
     }
     if ("child" in rec && rec.child && typeof rec.child === "object") {
       const parentStr = String(
         rec.value || rec.label || rec.name || ""
       ).trim();
-      const childStr = formatRequestFieldValue(rec.child);
+      const childStr = formatRequestFieldValue(rec.child, undefined, userMap);
       return [parentStr, childStr].filter(Boolean).join(" → ");
     }
     for (const key of [
@@ -299,12 +878,12 @@ function formatRequestFieldValue(
       "iso8601",
     ]) {
       if (typeof rec[key] === "string" && (rec[key] as string).trim()) {
-        return (rec[key] as string).trim();
+        return cleanJiraWikiMarkupText(rec[key] as string, userMap);
       }
     }
-  }
-  if (renderedHtml) {
-    return stripHtmlToText(renderedHtml);
+    if (typeof rec.accountId === "string" && rec.accountId.trim()) {
+      return userMap.get(rec.accountId.trim()) || "Assigned User";
+    }
   }
   return "";
 }
@@ -313,7 +892,7 @@ function extractAttachmentIdFromUrl(url?: string): string | null {
   if (!url) return null;
   const match =
     url.match(/\/attachment\/(?:content|thumbnail)\/(\d+)/) ||
-    url.match(/\/secure\/attachment\/(\d+)\//) ||
+    url.match(/\/secure\/(?:attachment|thumbnail)\/(\d+)\//) ||
     url.match(/\/attachment\/(\d+)/);
   return match?.[1] || null;
 }
@@ -362,7 +941,8 @@ function buildProxyAttachment(
 
 function extractProformaFields(
   propValue: unknown,
-  existingLabels: Set<string>
+  existingLabels: Set<string>,
+  userMap: Map<string, string>
 ): TicketFieldValue[] {
   if (!propValue || typeof propValue !== "object") return [];
   const results: TicketFieldValue[] = [];
@@ -387,7 +967,7 @@ function extractProformaFields(
             time?: string;
             number?: number;
             choices?: Array<string | number>;
-            users?: Array<string | { displayName?: string }>;
+            users?: Array<string | { id?: string; displayName?: string }>;
           }
         >;
       };
@@ -406,7 +986,7 @@ function extractProformaFields(
 
       let formatted = "";
       if (ans.text && ans.text.trim()) {
-        formatted = ans.text.trim();
+        formatted = cleanJiraWikiMarkupText(ans.text.trim(), userMap);
       } else if (Array.isArray(ans.choices) && ans.choices.length > 0) {
         const choiceMap = new Map<string, string>();
         (q?.choices || []).forEach((c) => {
@@ -425,7 +1005,12 @@ function extractProformaFields(
         formatted = String(ans.number);
       } else if (Array.isArray(ans.users) && ans.users.length > 0) {
         formatted = ans.users
-          .map((u) => (typeof u === "string" ? u : u.displayName || ""))
+          .map((u) => {
+            if (typeof u === "string") {
+              return userMap.get(u) || u;
+            }
+            return u.displayName || (u.id ? userMap.get(u.id) : "") || "";
+          })
           .filter(Boolean)
           .join(", ");
       }
@@ -466,7 +1051,7 @@ export async function GET(
   try {
     const encodedKey = encodeURIComponent(ticketKey);
 
-    // Fetch JSM request details, Jira issue fields, status history, comments, and ProForma answers in parallel
+    // Fetch JSM request details, Jira issue fields (with renderedFields HTML), status history, comments (with renderedBody HTML), and ProForma answers in parallel
     const [
       requestSettled,
       issueSettled,
@@ -479,7 +1064,7 @@ export async function GET(
         { headers: commonHeaders, cache: "no-store" }
       ),
       fetch(
-        `${authCtx.baseUrl}/rest/api/3/issue/${encodedKey}?fields=summary,description,issuetype,created,updated,status,reporter,priority,assignee,project,attachment,organizations,resolution,customfield_10010,customfield_10002`,
+        `${authCtx.baseUrl}/rest/api/3/issue/${encodedKey}?fields=summary,description,issuetype,created,updated,status,reporter,priority,assignee,project,attachment,organizations,resolution,customfield_10010,customfield_10002&expand=renderedFields`,
         { headers: commonHeaders, cache: "no-store" }
       ),
       fetch(
@@ -487,7 +1072,7 @@ export async function GET(
         { headers: commonHeaders, cache: "no-store" }
       ),
       fetch(
-        `${authCtx.baseUrl}/rest/servicedeskapi/request/${encodedKey}/comment?public=true&expand=attachment`,
+        `${authCtx.baseUrl}/rest/servicedeskapi/request/${encodedKey}/comment?public=true&expand=attachment,renderedBody`,
         { headers: commonHeaders, cache: "no-store" }
       ),
       fetch(
@@ -502,15 +1087,20 @@ export async function GET(
     }
 
     let issueFields: JiraIssueFields = {};
+    let renderedFields: Record<string, unknown> = {};
     let issueIdFromCore: string | undefined;
     if (issueSettled.status === "fulfilled" && issueSettled.value.ok) {
       const issueData = (await issueSettled.value.json()) as {
         id?: string;
         fields?: JiraIssueFields;
+        renderedFields?: Record<string, unknown>;
       };
       issueIdFromCore = issueData.id;
       if (issueData.fields) {
         issueFields = issueData.fields;
+      }
+      if (issueData.renderedFields) {
+        renderedFields = issueData.renderedFields;
       }
     }
 
@@ -521,75 +1111,137 @@ export async function GET(
       );
     }
 
-    // Resolve Summary
-    let summary = issueFields.summary || "";
-    if (!summary && Array.isArray(jsmData?.requestFieldValues)) {
-      const summaryField = jsmData.requestFieldValues.find(
-        (f) => f.fieldId === "summary"
+    let commentsData: JsmCommentsResponse | null = null;
+    if (commentsSettled.status === "fulfilled" && commentsSettled.value.ok) {
+      commentsData =
+        (await commentsSettled.value.json()) as JsmCommentsResponse;
+    }
+
+    // Build known accountId -> displayName map from already-loaded users on this ticket
+    const userDisplayNameById = new Map<string, string>();
+    const registerKnownUser = (u?: {
+      accountId?: string;
+      displayName?: string;
+    }) => {
+      if (u?.accountId && u?.displayName) {
+        userDisplayNameById.set(u.accountId.trim(), u.displayName.trim());
+      }
+    };
+
+    registerKnownUser(issueFields.reporter);
+    registerKnownUser(jsmData?.reporter);
+    registerKnownUser(issueFields.assignee);
+    (jsmData?.participants?.values || []).forEach(registerKnownUser);
+    (issueFields.customfield_10002 || []).forEach(registerKnownUser);
+    (issueFields.attachment || []).forEach((a) => registerKnownUser(a.author));
+    (commentsData?.values || []).forEach((c) => registerKnownUser(c.author));
+
+    // Scan description, custom fields, and comments for any unresolved `[~accountid:...]` or `{user ID: ...}` tokens
+    const unresolvedAccountIds = new Set<string>();
+    if (typeof renderedFields.description === "string") {
+      collectUnresolvedAccountIds(
+        renderedFields.description,
+        userDisplayNameById,
+        unresolvedAccountIds
       );
-      if (summaryField) {
-        summary = formatRequestFieldValue(
-          summaryField.value,
-          summaryField.renderedValue?.html
-        );
-      }
     }
-    if (!summary) {
-      summary = `Request ${ticketKey}`;
-    }
-
-    // Resolve Original Description & Submitted Form Fields
-    let description = "";
-    const requestFields: TicketFieldValue[] = [];
-    const seenFieldLabels = new Set<string>();
-
-    if (Array.isArray(jsmData?.requestFieldValues)) {
-      for (const rf of jsmData.requestFieldValues) {
-        const fid = (rf.fieldId || "").trim();
-        if (fid === "summary" || fid === "attachment") continue;
-
-        const formatted = formatRequestFieldValue(
+    for (const rf of jsmData?.requestFieldValues || []) {
+      if (typeof rf.value === "string") {
+        collectUnresolvedAccountIds(
           rf.value,
-          rf.renderedValue?.html
+          userDisplayNameById,
+          unresolvedAccountIds
         );
-        if (!formatted) continue;
-
-        if (fid === "description") {
-          description = formatted;
-          continue;
+      } else if (
+        rf.value &&
+        typeof rf.value === "object" &&
+        "accountId" in (rf.value as Record<string, unknown>)
+      ) {
+        const aid = String(
+          (rf.value as Record<string, unknown>).accountId || ""
+        ).trim();
+        const dname = String(
+          (rf.value as Record<string, unknown>).displayName || ""
+        ).trim();
+        if (aid && dname) {
+          userDisplayNameById.set(aid, dname);
+        } else if (aid && !userDisplayNameById.has(aid)) {
+          unresolvedAccountIds.add(aid);
         }
-
-        const label = (rf.label || fid || "Field").trim();
-        seenFieldLabels.add(label.toLowerCase());
-        requestFields.push({
-          fieldId: fid || label,
-          label,
-          value: formatted,
-        });
       }
+      collectUnresolvedAccountIds(
+        rf.renderedValue?.html,
+        userDisplayNameById,
+        unresolvedAccountIds
+      );
     }
-
-    if (!description && issueFields.description) {
-      description = adfToPlainText(issueFields.description);
-    }
-
-    // Append ProForma form answers if present on the issue
-    if (proformaSettled.status === "fulfilled" && proformaSettled.value.ok) {
-      try {
-        const propJson = (await proformaSettled.value.json()) as {
-          value?: unknown;
-        };
-        const proformaItems = extractProformaFields(
-          propJson.value,
-          seenFieldLabels
+    for (const c of commentsData?.values || []) {
+      if (typeof c.body === "string") {
+        collectUnresolvedAccountIds(
+          c.body,
+          userDisplayNameById,
+          unresolvedAccountIds
         );
-        requestFields.push(...proformaItems);
+      }
+      collectUnresolvedAccountIds(
+        c.renderedBody?.html,
+        userDisplayNameById,
+        unresolvedAccountIds
+      );
+    }
+
+    // Batch-resolve any remaining unknown Atlassian accountIds to real display names
+    if (unresolvedAccountIds.size > 0) {
+      const idsToLookup = Array.from(unresolvedAccountIds).slice(0, 40);
+      const bulkQs = idsToLookup
+        .map((id) => `accountId=${encodeURIComponent(id)}`)
+        .join("&");
+
+      try {
+        const bulkRes = await fetch(
+          `${authCtx.baseUrl}/rest/api/3/user/bulk?${bulkQs}&maxResults=50`,
+          { headers: commonHeaders, cache: "no-store" }
+        );
+        if (bulkRes.ok) {
+          const bulkJson = (await bulkRes.json()) as {
+            values?: Array<{ accountId?: string; displayName?: string }>;
+          };
+          for (const u of bulkJson.values || []) {
+            if (u.accountId && u.displayName) {
+              userDisplayNameById.set(u.accountId.trim(), u.displayName.trim());
+            }
+          }
+        } else {
+          // Individual lookup fallback for up to 5 IDs if bulk rejected a non-standard token
+          await Promise.allSettled(
+            idsToLookup.slice(0, 5).map(async (id) => {
+              const singleRes = await fetch(
+                `${authCtx.baseUrl}/rest/api/3/user?accountId=${encodeURIComponent(
+                  id
+                )}`,
+                { headers: commonHeaders, cache: "no-store" }
+              );
+              if (singleRes.ok) {
+                const u = (await singleRes.json()) as {
+                  accountId?: string;
+                  displayName?: string;
+                };
+                if (u.accountId && u.displayName) {
+                  userDisplayNameById.set(
+                    u.accountId.trim(),
+                    u.displayName.trim()
+                  );
+                }
+              }
+            })
+          );
+        }
       } catch {
-        // Ignore optional ProForma parse errors
+        // Proceed gracefully if user lookup is restricted
       }
     }
 
-    // Build Attachments Map & Array
+    // Build Attachments Map & Array first so inline HTML images can validate attachment IDs
     const attachmentById = new Map<string, TicketAttachment>();
     const attachmentByFilename = new Map<string, TicketAttachment>();
 
@@ -634,6 +1286,107 @@ export async function GET(
         });
         attachmentById.set(mapped.id, mapped);
         attachmentByFilename.set(mapped.filename, mapped);
+      }
+    }
+
+    const validAttachmentIds = new Set(attachmentById.keys());
+
+    // Resolve Summary
+    let summary = issueFields.summary || "";
+    if (!summary && Array.isArray(jsmData?.requestFieldValues)) {
+      const summaryField = jsmData.requestFieldValues.find(
+        (f) => f.fieldId === "summary"
+      );
+      if (summaryField) {
+        summary = formatRequestFieldValue(
+          summaryField.value,
+          summaryField.renderedValue?.html,
+          userDisplayNameById
+        );
+      }
+    }
+    if (!summary) {
+      summary = `Request ${ticketKey}`;
+    }
+
+    // Resolve Original Description (preferring Jira rendered HTML / ADF over raw v2 wiki markup) & Submitted Form Fields
+    let jsmDescField: JsmRequestFieldRaw | undefined;
+    const requestFields: TicketFieldValue[] = [];
+    const seenFieldLabels = new Set<string>();
+
+    if (Array.isArray(jsmData?.requestFieldValues)) {
+      for (const rf of jsmData.requestFieldValues) {
+        const fid = (rf.fieldId || "").trim();
+        if (fid === "summary" || fid === "attachment") continue;
+
+        if (fid === "description") {
+          jsmDescField = rf;
+          continue;
+        }
+
+        const formatted = formatRequestFieldValue(
+          rf.value,
+          rf.renderedValue?.html,
+          userDisplayNameById
+        );
+        if (!formatted) continue;
+
+        const label = (rf.label || fid || "Field").trim();
+        seenFieldLabels.add(label.toLowerCase());
+        requestFields.push({
+          fieldId: fid || label,
+          label,
+          value: formatted,
+        });
+      }
+    }
+
+    let rawDescriptionHtml = "";
+    if (
+      typeof renderedFields.description === "string" &&
+      renderedFields.description.trim()
+    ) {
+      rawDescriptionHtml = renderedFields.description;
+    } else if (jsmDescField?.renderedValue?.html?.trim()) {
+      rawDescriptionHtml = jsmDescField.renderedValue.html;
+    } else if (issueFields.description) {
+      rawDescriptionHtml = adfToHtml(
+        issueFields.description,
+        userDisplayNameById
+      );
+    } else if (jsmDescField?.value !== undefined && jsmDescField?.value !== null) {
+      rawDescriptionHtml =
+        typeof jsmDescField.value === "string"
+          ? wikiMarkupToHtml(jsmDescField.value, userDisplayNameById)
+          : adfToHtml(jsmDescField.value, userDisplayNameById);
+    }
+
+    const descriptionHtml = rawDescriptionHtml
+      ? sanitizeJiraHtml(
+          rawDescriptionHtml,
+          ticketKey,
+          validAttachmentIds,
+          userDisplayNameById
+        )
+      : "";
+    const description = descriptionHtml
+      ? htmlToPlainText(descriptionHtml, userDisplayNameById)
+      : "";
+
+    // Append ProForma form answers if present on the issue
+    if (proformaSettled.status === "fulfilled" && proformaSettled.value.ok) {
+      try {
+        const propJson = (await proformaSettled.value.json()) as {
+          value?: unknown;
+        };
+        const proformaItems = extractProformaFields(
+          propJson.value,
+          seenFieldLabels,
+          userDisplayNameById
+        );
+        requestFields.push(...proformaItems);
+      } catch {
+        // Ignore optional ProForma parse errors
       }
     }
 
@@ -684,11 +1437,9 @@ export async function GET(
       });
     }
 
-    // Public Comments (including per-comment attachments)
+    // Public Comments (using renderedBody HTML + wiki-markup cleanup + per-comment attachments)
     let comments: TicketCommentItem[] = [];
-    if (commentsSettled.status === "fulfilled" && commentsSettled.value.ok) {
-      const commentsData =
-        (await commentsSettled.value.json()) as JsmCommentsResponse;
+    if (commentsData) {
       comments = (commentsData.values || []).map((c) => {
         const authorEmail = c.author?.emailAddress || "";
         const isCurrentUser =
@@ -717,6 +1468,7 @@ export async function GET(
               authorAvatar: rawAtt.author?.avatarUrls?.["48x48"],
             });
             attachmentById.set(attId, mapped);
+            validAttachmentIds.add(attId);
             commentAttachments.push(mapped);
           } else if (
             rawAtt.filename &&
@@ -728,6 +1480,23 @@ export async function GET(
           }
         }
 
+        const rawCommentHtml = c.renderedBody?.html?.trim()
+          ? c.renderedBody.html
+          : typeof c.body === "string"
+          ? wikiMarkupToHtml(c.body, userDisplayNameById)
+          : adfToHtml(c.body, userDisplayNameById);
+
+        const safeBodyHtml = sanitizeJiraHtml(
+          rawCommentHtml,
+          ticketKey,
+          validAttachmentIds,
+          userDisplayNameById
+        );
+        const cleanBodyText = htmlToPlainText(
+          safeBodyHtml,
+          userDisplayNameById
+        );
+
         return {
           id: String(c.id || Math.random()),
           author: {
@@ -736,7 +1505,8 @@ export async function GET(
             avatarUrl: c.author?.avatarUrls?.["48x48"],
             isAgent: !isCurrentUser,
           },
-          body: typeof c.body === "string" ? c.body : JSON.stringify(c.body),
+          body: cleanBodyText,
+          bodyHtml: safeBodyHtml || undefined,
           created:
             typeof c.created === "string"
               ? c.created
@@ -748,7 +1518,7 @@ export async function GET(
       });
     }
 
-    // Resolve accurate Request Type (never hardcode "Service Request" when metadata exists)
+    // Resolve accurate Request Type
     const jsmCustomRt = issueFields.customfield_10010?.requestType;
     const resolvedTypeName =
       jsmData?.requestType?.name ||
@@ -778,6 +1548,7 @@ export async function GET(
       key: ticketKey,
       summary,
       description: description || null,
+      descriptionHtml: descriptionHtml || null,
       status:
         jsmData?.currentStatus?.status ||
         issueFields.status?.name ||

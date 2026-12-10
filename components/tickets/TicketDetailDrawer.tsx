@@ -980,7 +980,8 @@ export const TicketDetailDrawer: React.FC<TicketDetailDrawerProps> = ({
 
   const hasSubmittedDetails = Boolean(
     detail &&
-      (detail.description ||
+      (detail.descriptionHtml ||
+        detail.description ||
         (detail.requestFields && detail.requestFields.length > 0) ||
         (detail.attachments && detail.attachments.length > 0))
   );
@@ -1326,16 +1327,40 @@ export const TicketDetailDrawer: React.FC<TicketDetailDrawerProps> = ({
                   {detailsOpen && (
                     <div className="px-4 sm:px-5 pb-4 sm:pb-5 pt-2 border-t border-slate-100 space-y-4">
                       {/* Original Description */}
-                      {detail.description && (
+                      {(detail.descriptionHtml || detail.description) && (
                         <div className="space-y-1.5">
                           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                             Submitted Description
                           </p>
-                          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap wrap-break-word">
-                            {detail.description.length > 550 && !descExpanded
-                              ? `${detail.description.slice(0, 550)}...`
-                              : detail.description}
-                            {detail.description.length > 550 && (
+                          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 text-xs text-slate-700 leading-relaxed">
+                            <div
+                              className={cn(
+                                "relative overflow-hidden wrap-break-word",
+                                (detail.description?.length || 0) > 550 &&
+                                  !descExpanded &&
+                                  "max-h-48"
+                              )}
+                            >
+                              {detail.descriptionHtml ? (
+                                <div
+                                  className="space-y-2 [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:pl-4 [&_ul]:space-y-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_ol]:space-y-1 [&_a]:text-blue-600 [&_a]:underline [&_a]:font-medium [&_blockquote]:border-l-2 [&_blockquote]:border-slate-300 [&_blockquote]:pl-3 [&_blockquote]:text-slate-600 [&_pre]:bg-slate-900 [&_pre]:text-slate-100 [&_pre]:p-2.5 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_code]:bg-slate-200/70 [&_code]:px-1 [&_code]:py-0.5 [&_code]:rounded [&_code]:font-mono [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:w-full [&_table]:border-collapse [&_th]:bg-slate-100 [&_th]:border [&_th]:border-slate-200 [&_th]:p-1.5 [&_th]:text-left [&_td]:border [&_td]:border-slate-200 [&_td]:p-1.5 [&_img]:max-w-full [&_img]:rounded-lg [&_img]:border [&_img]:border-slate-200 [&_img]:my-1.5 [&_.jira-mention]:inline-flex [&_.jira-mention]:items-center [&_.jira-mention]:px-1.5 [&_.jira-mention]:py-0.5 [&_.jira-mention]:rounded-md [&_.jira-mention]:bg-blue-100/80 [&_.jira-mention]:text-blue-700 [&_.jira-mention]:font-semibold"
+                                  dangerouslySetInnerHTML={{
+                                    __html: detail.descriptionHtml,
+                                  }}
+                                />
+                              ) : (
+                                <div className="whitespace-pre-wrap">
+                                  {detail.description}
+                                </div>
+                              )}
+
+                              {(detail.description?.length || 0) > 550 &&
+                                !descExpanded && (
+                                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-linear-to-t from-slate-50 to-transparent" />
+                                )}
+                            </div>
+
+                            {(detail.description?.length || 0) > 550 && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1725,9 +1750,18 @@ export const TicketDetailDrawer: React.FC<TicketDetailDrawerProps> = ({
                             {formatRelativeTime(comment.created)}
                           </span>
                         </div>
-                        <p className="text-slate-700 whitespace-pre-wrap leading-relaxed text-xs pl-8">
-                          {comment.body}
-                        </p>
+                        {comment.bodyHtml ? (
+                          <div
+                            className="text-slate-700 leading-relaxed text-xs pl-8 wrap-break-word space-y-1.5 [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_a]:text-blue-600 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-slate-300 [&_blockquote]:pl-3 [&_pre]:bg-slate-900 [&_pre]:text-slate-100 [&_pre]:p-2 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_code]:bg-slate-200/70 [&_code]:px-1 [&_code]:rounded [&_pre_code]:bg-transparent [&_img]:max-w-full [&_img]:rounded-lg [&_img]:border [&_img]:border-slate-200 [&_.jira-mention]:inline-flex [&_.jira-mention]:px-1.5 [&_.jira-mention]:py-0.5 [&_.jira-mention]:rounded-md [&_.jira-mention]:bg-blue-100/80 [&_.jira-mention]:text-blue-700 [&_.jira-mention]:font-semibold"
+                            dangerouslySetInnerHTML={{
+                              __html: comment.bodyHtml,
+                            }}
+                          />
+                        ) : (
+                          <p className="text-slate-700 whitespace-pre-wrap leading-relaxed text-xs pl-8">
+                            {comment.body}
+                          </p>
+                        )}
                         {comment.attachments &&
                           comment.attachments.length > 0 && (
                             <div className="pl-8 pt-1">
