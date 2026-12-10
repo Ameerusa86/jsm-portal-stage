@@ -55,9 +55,6 @@ export const FormViewContainer: React.FC<FormViewContainerProps> = ({
                 <Badge variant="secondary" className="px-3 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200/60">
                   {selectedType.group || "Service Request"}
                 </Badge>
-                <Badge variant="outline" className="px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200/60">
-                  Standard Workflow
-                </Badge>
               </div>
 
               {selectedType.portalUrl && (

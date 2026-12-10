@@ -1,7 +1,7 @@
 "use client";
 
 import React, { RefObject } from "react";
-import { Search, X } from "lucide-react";
+import { Search, X, ArrowLeft } from "lucide-react";
 import { QuickSearchDropdown } from "@/components/QuickSearchDropdown";
 import {
   JsmSpace,
@@ -9,6 +9,7 @@ import {
   RequestTypeWithGroup,
 } from "@/types/jsm";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 
 interface HeroSearchProps {
   spaceParamId: string | null;
@@ -26,6 +27,7 @@ interface HeroSearchProps {
   handleSelectType: (rt: RequestTypeWithGroup & { portalUrl?: string }) => void;
   searchInputRef: RefObject<HTMLInputElement | null>;
   compact?: boolean;
+  onBackToSpaces?: () => void;
 }
 
 export const HeroSearch: React.FC<HeroSearchProps> = ({
@@ -44,6 +46,7 @@ export const HeroSearch: React.FC<HeroSearchProps> = ({
   handleSelectType,
   searchInputRef,
   compact = false,
+  onBackToSpaces,
 }) => {
   const currentSpace =
     spaceParamId && spaceParamId !== "all"
@@ -92,93 +95,162 @@ export const HeroSearch: React.FC<HeroSearchProps> = ({
 
   return (
     <section
-      className={`relative z-10 w-full bg-linear-to-b from-slate-900 via-slate-900 to-slate-800 text-white px-4 sm:px-6 md:px-8 lg:px-10 xl:px-14 2xl:px-20 overflow-visible border-b border-slate-800 ${
-        compact ? "py-8 sm:py-10" : "pb-16 pt-12 sm:pt-16 sm:pb-20"
+      className={`relative z-20 w-full bg-linear-to-b from-slate-900 via-slate-900 to-slate-800 text-white px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 overflow-visible border-b border-slate-800 ${
+        compact ? "py-5 sm:py-6" : "py-8 sm:py-11"
       }`}
     >
       {/* Subtle Background Elements */}
       <div className="absolute inset-0 opacity-10 pointer-events-none bg-[radial-gradient(#3b82f6_1px,transparent_1px)] bg-size-[24px_24px]" />
-      <div className="absolute -top-40 right-1/4 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute -bottom-20 left-1/4 w-80 h-80 bg-indigo-600/15 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="relative w-full max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto text-center space-y-3 sm:space-y-4">
-        <h1
-          className={
-            compact
-              ? "text-2xl sm:text-3xl font-extrabold tracking-tight text-white leading-tight"
-              : "text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-tight"
-          }
-        >
-          {displayTitle}
-        </h1>
-
-        <p
-          className={
-            compact
-              ? "text-slate-300 text-xs sm:text-sm md:text-base max-w-2xl mx-auto font-normal leading-relaxed"
-              : "text-slate-300 text-sm sm:text-base md:text-lg max-w-3xl mx-auto font-normal leading-relaxed"
-          }
-        >
-          {displaySubtitle}
-        </p>
-
-        {/* Omni Search Bar with Floating Typeahead Dropdown */}
-        <div
-          className={`max-w-3xl xl:max-w-4xl mx-auto relative z-20 ${
-            compact ? "mt-4 sm:mt-5" : "mt-6 sm:mt-8"
-          }`}
-        >
-          <div className="relative w-full shadow-2xl rounded-2xl">
-            <div className="absolute inset-y-0 left-0 pl-4 sm:pl-6 flex items-center pointer-events-none">
-              <Search className="h-5 w-5 sm:h-6 sm:w-6 text-slate-400" />
-            </div>
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchQuery}
-              onFocus={() => {
-                if (searchQuery.trim()) setIsSearchOpen(true);
-              }}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setIsSearchOpen(true);
-                setSelectedSearchIndex(0);
-              }}
-              onKeyDown={handleSearchKeyDown}
-              placeholder="Search for help, articles, or request types..."
-              className="block w-full bg-white pl-12 sm:pl-16 pr-12 py-4 sm:py-5 rounded-2xl border-0 text-slate-900 placeholder:text-slate-400 focus:ring-4 focus:ring-blue-500/30 text-base md:text-lg outline-none shadow-xl transition-all"
-            />
-            {searchQuery && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => {
-                  setSearchQuery("");
-                  setIsSearchOpen(false);
-                }}
-                className="absolute inset-y-0 right-2 my-auto text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-                aria-label="Clear search query"
-              >
-                <X className="size-5" />
-              </Button>
+      {compact ? (
+        /* COMPACT FULL-WIDTH SUB-HEADER FOR CATALOG & FORM VIEWS */
+        <div className="relative w-full flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 lg:gap-8">
+          <div className="min-w-0 flex-1 space-y-1">
+            {onBackToSpaces && (currentSpace || isITCategory) && (
+              <div className="flex items-center gap-2 text-xs font-medium text-slate-400 mb-1">
+                <button
+                  type="button"
+                  onClick={onBackToSpaces}
+                  className="hover:text-blue-400 transition-colors cursor-pointer inline-flex items-center gap-1 font-semibold text-slate-300"
+                >
+                  <ArrowLeft className="size-3.5" />
+                  <span>Help Center</span>
+                </button>
+                <span className="text-slate-600">/</span>
+                <span className="text-slate-200 truncate">{displayTitle}</span>
+                {currentSpace?.category && (
+                  <Badge
+                    variant="outline"
+                    className="text-[10px] font-semibold bg-blue-500/15 text-blue-300 border-blue-400/30 rounded-full px-2 py-0 h-4"
+                  >
+                    {currentSpace.category}
+                  </Badge>
+                )}
+              </div>
             )}
+            <h1 className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight text-white leading-tight">
+              {displayTitle}
+            </h1>
+            <p className="text-slate-300 text-xs sm:text-sm font-normal leading-relaxed max-w-2xl">
+              {displaySubtitle}
+            </p>
           </div>
 
-          {/* Floating Live Search Dropdown (Available Everywhere) */}
-          <QuickSearchDropdown
-            isOpen={isSearchOpen}
-            query={searchQuery}
-            results={searchDropdownResults}
-            spaces={spaces}
-            kbResults={kbResults}
-            kbLoading={kbLoading}
-            selectedIndex={selectedSearchIndex}
-            onSelect={handleSelectType}
-            onClose={() => setIsSearchOpen(false)}
-          />
+          {/* Right-aligned Omni Search Bar on Desktop */}
+          <div className="w-full lg:w-[460px] xl:w-[560px] 2xl:w-[640px] shrink-0 relative z-30">
+            <div className="relative w-full shadow-xl rounded-xl">
+              <div className="absolute inset-y-0 left-0 pl-3.5 sm:pl-4 flex items-center pointer-events-none">
+                <Search className="h-4 w-4 sm:h-5 sm:w-5 text-slate-400" />
+              </div>
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onFocus={() => {
+                  if (searchQuery.trim()) setIsSearchOpen(true);
+                }}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setIsSearchOpen(true);
+                  setSelectedSearchIndex(0);
+                }}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Search for help, articles, or request types..."
+                className="block w-full bg-white pl-10 sm:pl-12 pr-10 py-3 rounded-xl border-0 text-slate-900 placeholder:text-slate-400 focus:ring-4 focus:ring-blue-500/30 text-sm sm:text-base outline-none shadow-lg transition-all"
+              />
+              {searchQuery && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setIsSearchOpen(false);
+                  }}
+                  className="absolute inset-y-0 right-2 my-auto text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                  aria-label="Clear search query"
+                >
+                  <X className="size-4" />
+                </Button>
+              )}
+            </div>
+
+            <QuickSearchDropdown
+              isOpen={isSearchOpen}
+              query={searchQuery}
+              results={searchDropdownResults}
+              spaces={spaces}
+              kbResults={kbResults}
+              kbLoading={kbLoading}
+              selectedIndex={selectedSearchIndex}
+              onSelect={handleSelectType}
+              onClose={() => setIsSearchOpen(false)}
+            />
+          </div>
         </div>
-      </div>
+      ) : (
+        /* HOME VIEW HERO */
+        <div className="relative w-full text-center space-y-2.5 sm:space-y-3">
+          <h1 className="text-2xl sm:text-4xl md:text-5xl font-extrabold tracking-tight text-white leading-tight">
+            {displayTitle}
+          </h1>
+
+          <p className="text-slate-300 text-sm sm:text-base max-w-2xl mx-auto font-normal leading-relaxed">
+            {displaySubtitle}
+          </p>
+
+          <div className="max-w-3xl xl:max-w-4xl mx-auto relative z-30 mt-5 sm:mt-6">
+            <div className="relative w-full shadow-2xl rounded-2xl">
+              <div className="absolute inset-y-0 left-0 pl-4 sm:pl-5 flex items-center pointer-events-none">
+                <Search className="h-5 w-5 text-slate-400" />
+              </div>
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onFocus={() => {
+                  if (searchQuery.trim()) setIsSearchOpen(true);
+                }}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setIsSearchOpen(true);
+                  setSelectedSearchIndex(0);
+                }}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Search for help, articles, or request types..."
+                className="block w-full bg-white pl-11 sm:pl-14 pr-11 py-3.5 sm:py-4 rounded-2xl border-0 text-slate-900 placeholder:text-slate-400 focus:ring-4 focus:ring-blue-500/30 text-sm sm:text-base md:text-lg outline-none shadow-xl transition-all"
+              />
+              {searchQuery && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setIsSearchOpen(false);
+                  }}
+                  className="absolute inset-y-0 right-2 my-auto text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                  aria-label="Clear search query"
+                >
+                  <X className="size-5" />
+                </Button>
+              )}
+            </div>
+
+            <QuickSearchDropdown
+              isOpen={isSearchOpen}
+              query={searchQuery}
+              results={searchDropdownResults}
+              spaces={spaces}
+              kbResults={kbResults}
+              kbLoading={kbLoading}
+              selectedIndex={selectedSearchIndex}
+              onSelect={handleSelectType}
+              onClose={() => setIsSearchOpen(false)}
+            />
+          </div>
+        </div>
+      )}
     </section>
   );
 };

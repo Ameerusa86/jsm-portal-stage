@@ -10,7 +10,6 @@ import {
   Layers,
   ArrowRight,
   CreditCard,
-  Briefcase,
   Zap,
   Building2,
   Sparkles,
@@ -237,17 +236,11 @@ export const GroupCard: React.FC<GroupCardProps> = ({
   groupName,
   requestTypes,
   onClick,
-  spaceName,
   variant = "grid",
 }) => {
   const count = requestTypes.length;
   const theme = getGroupTheme(groupName);
   const Icon = theme.icon;
-
-  const resolvedSpaceName =
-    spaceName ||
-    requestTypes.find((r) => r.spaceName)?.spaceName ||
-    "Information Technology";
 
   // Build a preview of service names included in this group
   const previewNames = requestTypes.slice(0, 3).map((r) => r.name);
@@ -258,33 +251,33 @@ export const GroupCard: React.FC<GroupCardProps> = ({
       <Card
         onClick={onClick}
         className={cn(
-          "group bg-white hover:bg-slate-50/80 rounded-2xl border border-slate-200/90 p-4 sm:p-5 transition-all shadow-2xs hover:shadow-md cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-4",
+          "group bg-white hover:bg-slate-50/80 rounded-2xl border border-slate-200/90 p-4 transition-all shadow-2xs hover:shadow-md cursor-pointer flex items-center justify-between gap-4",
           theme.borderHover
         )}
       >
-        <div className="flex items-center gap-3.5 min-w-0">
+        <div className="flex items-center gap-3.5 min-w-0 flex-1">
           <div
             className={cn(
-              "size-11 sm:size-12 rounded-xl flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform",
+              "size-10 sm:size-11 rounded-xl flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform",
               theme.bg
             )}
           >
-            <Icon className="size-5 sm:size-6 text-white" />
+            <Icon className="size-5 text-white" />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="font-bold text-slate-900 group-hover:text-blue-600 transition-colors text-base sm:text-lg">
+              <h3 className="font-bold text-slate-900 group-hover:text-blue-600 transition-colors text-sm sm:text-base">
                 {groupName}
               </h3>
               <Badge
                 variant="outline"
                 className={cn("px-2 py-0.5 text-xs font-semibold rounded-full", theme.badgeBg)}
               >
-                {count} {count === 1 ? "request" : "requests"}
+                {count}
               </Badge>
             </div>
             {previewNames.length > 0 && (
-              <p className="text-xs text-slate-500 mt-1 truncate">
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
                 {previewNames.join(", ")}
                 {remainingCount > 0 ? ` +${remainingCount} more` : ""}
               </p>
@@ -292,19 +285,8 @@ export const GroupCard: React.FC<GroupCardProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0 sm:self-center">
-          {resolvedSpaceName && (
-            <Badge
-              variant="outline"
-              className="hidden sm:inline-flex text-[11px] font-semibold bg-slate-50 text-slate-600 border-slate-200"
-            >
-              {resolvedSpaceName}
-            </Badge>
-          )}
-          <div className="flex items-center text-xs font-bold text-blue-600 gap-1 group-hover:translate-x-1 transition-transform">
-            <span>View {count} services</span>
-            <ArrowRight className="size-4" />
-          </div>
+        <div className="w-8 h-8 rounded-full bg-slate-100 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center transition-all text-slate-400 shrink-0">
+          <ArrowRight className="size-4 group-hover:translate-x-0.5 transition-transform" />
         </div>
       </Card>
     );
@@ -314,59 +296,50 @@ export const GroupCard: React.FC<GroupCardProps> = ({
     <Card
       onClick={onClick}
       className={cn(
-        "group relative bg-white hover:bg-slate-50/80 rounded-2xl border border-slate-200/90 p-6 sm:p-7 transition-all duration-200 shadow-2xs hover:shadow-lg cursor-pointer flex flex-col justify-between min-h-[200px]",
+        "group relative bg-white hover:bg-slate-50/80 rounded-2xl border border-slate-200/90 p-5 sm:p-6 transition-all duration-200 shadow-2xs hover:shadow-lg hover:-translate-y-0.5 cursor-pointer flex flex-col justify-between min-h-[165px]",
         theme.borderHover
       )}
     >
       <div>
-        {/* Top Header: Group Icon & Badge Count */}
-        <div className="flex items-start justify-between gap-3 mb-4">
+        {/* Top Header: Group Icon, Count Badge & Arrow */}
+        <div className="flex items-start justify-between gap-2 mb-3.5">
           <div
             className={cn(
-              "size-12 sm:size-13 rounded-2xl flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-transform",
+              "size-11 sm:size-12 rounded-xl flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-transform",
               theme.bg
             )}
           >
-            <Icon className="size-6 text-white" />
+            <Icon className="size-5 sm:size-6 text-white" />
           </div>
-          <Badge
-            variant="outline"
-            className={cn(
-              "px-2.5 py-0.5 text-xs font-semibold rounded-full shadow-2xs",
-              theme.badgeBg
-            )}
-          >
-            {count} {count === 1 ? "request" : "requests"}
-          </Badge>
+          <div className="flex items-center gap-1.5">
+            <Badge
+              variant="outline"
+              className={cn(
+                "px-2.5 py-0.5 text-xs font-semibold rounded-full shadow-2xs",
+                theme.badgeBg
+              )}
+            >
+              {count} {count === 1 ? "service" : "services"}
+            </Badge>
+            <div className="w-7 h-7 rounded-full bg-slate-100 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center transition-all text-slate-400 shrink-0">
+              <ArrowRight className="size-3.5 group-hover:translate-x-0.5 transition-transform" />
+            </div>
+          </div>
         </div>
 
         {/* Group Title */}
-        <h3 className="font-bold text-slate-900 group-hover:text-blue-600 transition-colors text-lg sm:text-xl tracking-tight leading-snug">
+        <h3 className="font-bold text-slate-900 group-hover:text-blue-600 transition-colors text-base sm:text-lg tracking-tight leading-snug">
           {groupName}
         </h3>
-
-        {/* Preview of Request Types */}
-        {previewNames.length > 0 && (
-          <p className="text-xs sm:text-sm text-slate-500 mt-2 line-clamp-2 leading-relaxed">
-            {previewNames.join(", ")}
-            {remainingCount > 0 ? `, and ${remainingCount} more...` : "."}
-          </p>
-        )}
       </div>
 
-      {/* Card Footer: Space Name & Action */}
-      <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold">
-        <span
-          className="text-slate-500 font-medium truncate max-w-[170px] sm:max-w-[210px]"
-          title={resolvedSpaceName}
-        >
-          {resolvedSpaceName}
-        </span>
-        <div className="flex items-center gap-1 text-blue-600 font-bold group-hover:translate-x-1.5 transition-transform shrink-0">
-          <span>View all</span>
-          <ArrowRight className="size-4" />
-        </div>
-      </div>
+      {/* Preview of Request Types */}
+      {previewNames.length > 0 && (
+        <p className="text-xs text-slate-500 mt-2.5 line-clamp-2 leading-relaxed">
+          {previewNames.join(", ")}
+          {remainingCount > 0 ? ` +${remainingCount} more` : ""}
+        </p>
+      )}
     </Card>
   );
 };

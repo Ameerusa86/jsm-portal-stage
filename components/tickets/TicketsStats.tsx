@@ -108,7 +108,7 @@ export const TicketsStats: React.FC<TicketsStatsProps> = ({
   ];
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
       {cards.map((c) => {
         const Icon = c.icon;
         const isActive = activeStatusFilter === c.id;
@@ -118,40 +118,35 @@ export const TicketsStats: React.FC<TicketsStatsProps> = ({
             key={c.id}
             onClick={() => onSelectStatusFilter(isActive ? "all" : c.id)}
             className={cn(
-              "p-4 sm:p-5 rounded-2xl border text-left transition-all cursor-pointer relative group flex flex-col justify-between",
+              "px-4 py-3.5 rounded-2xl border text-left transition-all cursor-pointer relative group flex items-center justify-between gap-3",
               isActive
                 ? c.activeBg
-                : "bg-white hover:bg-slate-50/80 border-slate-200/90 hover:border-slate-300 shadow-xs hover:shadow-md"
+                : "bg-white hover:bg-slate-50/80 border-slate-200/90 hover:border-slate-300 shadow-2xs hover:shadow-xs"
             )}
           >
-            <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div
                 className={cn(
-                  "w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center border shrink-0 transition-transform group-hover:scale-105",
+                  "w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 transition-transform group-hover:scale-105",
                   c.bg,
                   c.color
                 )}
               >
-                <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
+                <Icon className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
               </div>
-              <span className="text-2xl sm:text-3xl font-extrabold font-mono text-slate-900 tracking-tight">
-                {c.count}
-              </span>
-            </div>
-
-            <div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <p className="text-xs sm:text-sm font-bold text-slate-800 truncate">
                   {c.label}
                 </p>
                 {c.alert && (
-                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
+                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping shrink-0" />
                 )}
               </div>
-              <p className="text-[11px] sm:text-xs text-slate-500 truncate mt-0.5">
-                {c.subtext}
-              </p>
             </div>
+
+            <span className="text-xl sm:text-2xl font-extrabold font-mono text-slate-900 tracking-tight shrink-0">
+              {c.count}
+            </span>
           </Card>
         );
       })}

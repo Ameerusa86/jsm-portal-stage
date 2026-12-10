@@ -162,12 +162,12 @@ function processHtmlAndExtractToc(rawHtml: string): {
 function ArticleSkeletonLoader() {
   return (
     <div className="min-h-screen flex flex-col bg-slate-50/50 w-full">
-      <div className="h-16 sm:h-18 bg-slate-900 w-full animate-pulse" />
+      <div className="h-15 sm:h-16 bg-slate-900 w-full animate-pulse" />
       <div className="h-12 border-b border-slate-200/80 bg-white w-full animate-pulse" />
-      <div className="border-b border-slate-200/80 bg-white py-10 w-full">
-        <div className="w-full px-6 lg:px-12 xl:px-16 2xl:px-24 space-y-4">
+      <div className="border-b border-slate-200/80 bg-white py-8 w-full">
+        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 space-y-4">
           <div className="h-6 w-36 bg-slate-100 rounded-full animate-pulse" />
-          <div className="h-10 sm:h-12 w-3/4 max-w-4xl bg-slate-200 rounded-xl animate-pulse" />
+          <div className="h-10 sm:h-12 w-3/4 bg-slate-200 rounded-xl animate-pulse" />
           <div className="flex items-center gap-4 pt-1">
             <div className="h-5 w-28 bg-slate-100 rounded-md animate-pulse" />
             <div className="h-5 w-24 bg-slate-100 rounded-md animate-pulse" />
@@ -175,7 +175,7 @@ function ArticleSkeletonLoader() {
           </div>
         </div>
       </div>
-      <div className="w-full px-6 lg:px-12 xl:px-16 2xl:px-24 py-10 flex-1 flex flex-col lg:flex-row gap-12">
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 py-8 flex-1 flex flex-col lg:flex-row gap-8">
         <div className="flex-1 space-y-6">
           <div className="h-4 w-full bg-slate-200/70 rounded animate-pulse" />
           <div className="h-4 w-11/12 bg-slate-200/70 rounded animate-pulse" />
@@ -714,17 +714,17 @@ function ArticleViewerContent() {
       />
 
       {/* 2. Full-Width Sub-Navigation Breadcrumb Bar */}
-      <section className="w-full bg-white/95 border-b border-slate-200/80 sticky top-16 sm:top-18 z-40 backdrop-blur-md transition-shadow">
-        <div className="w-full px-6 lg:px-12 xl:px-16 2xl:px-24 py-3 flex items-center justify-between gap-4">
+      <section className="w-full bg-white/95 border-b border-slate-200/80 sticky top-15 sm:top-16 z-40 backdrop-blur-md transition-shadow">
+        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 py-2.5 flex items-center justify-between gap-4">
           <nav
             aria-label="Breadcrumb"
-            className="flex items-center gap-1.5 text-xs sm:text-sm text-slate-500 overflow-x-auto whitespace-nowrap scrollbar-none py-0.5"
+            className="flex items-center gap-1.5 text-xs sm:text-sm text-slate-500 overflow-x-auto whitespace-nowrap scrollbar-none py-0.5 min-w-0"
           >
             <Button
               variant="ghost"
               size="sm"
               onClick={() => router.push("/")}
-              className="h-7 px-2 text-xs font-medium text-slate-500 hover:text-blue-600 cursor-pointer inline-flex items-center gap-1.5"
+              className="h-7 px-2 text-xs font-medium text-slate-500 hover:text-blue-600 cursor-pointer inline-flex items-center gap-1.5 shrink-0"
             >
               <Compass className="w-4 h-4 text-slate-400 shrink-0" />
               <span>Help Center</span>
@@ -736,23 +736,45 @@ function ArticleViewerContent() {
               variant="ghost"
               size="sm"
               onClick={handleSpaceClick}
-              className="h-7 px-2 text-xs font-medium text-slate-500 hover:text-blue-600 cursor-pointer"
+              className="h-7 px-2 text-xs font-medium text-slate-500 hover:text-blue-600 cursor-pointer shrink-0"
             >
               {effectiveSpaceName}
             </Button>
 
             <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
 
-            <span className="font-semibold text-slate-900 max-w-[280px] sm:max-w-md md:max-w-xl truncate px-1">
+            <span className="font-semibold text-slate-900 truncate px-1">
               {articleData?.title || "Article Details"}
             </span>
           </nav>
+
+          {articleData && !displayedError && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleCopyLink}
+              className="h-8 px-3 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 rounded-xl border border-slate-200 cursor-pointer shrink-0 gap-1.5"
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="text-emerald-600">Copied</span>
+                </>
+              ) : (
+                <>
+                  <Share2 className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="hidden sm:inline">Copy Link</span>
+                </>
+              )}
+            </Button>
+          )}
         </div>
       </section>
 
       {/* 3. Error Banner */}
       {displayedError && !isPageLoading && (
-        <main className="flex-1 w-full px-6 lg:px-12 xl:px-16 2xl:px-24 py-16 flex items-center justify-center">
+        <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 py-16 flex items-center justify-center">
           <Card className="max-w-2xl w-full p-8 sm:p-12 text-center space-y-4 shadow-sm border-rose-200/80 bg-white">
             <div className="w-14 h-14 bg-rose-50 text-rose-500 rounded-2xl flex items-center justify-center mx-auto">
               <AlertCircle className="w-7 h-7" />
@@ -780,9 +802,9 @@ function ArticleViewerContent() {
       {articleData && !isPageLoading && !displayedError && (
         <>
           {/* Article Header Canvas */}
-          <header className="w-full bg-white border-b border-slate-200 py-10 lg:py-12">
-            <div className="w-full px-6 lg:px-12 xl:px-16 2xl:px-24">
-              <div className="space-y-5 max-w-5xl">
+          <header className="w-full bg-white border-b border-slate-200 py-7 lg:py-9">
+            <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12">
+              <div className="space-y-4 w-full">
                 <Badge
                   variant="secondary"
                   className="inline-flex items-center gap-2 px-3 py-1 bg-blue-50 border border-blue-100 text-blue-700 text-xs font-semibold tracking-wide"
@@ -791,7 +813,7 @@ function ArticleViewerContent() {
                   <span>{effectiveSpaceName}</span>
                 </Badge>
 
-                <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-slate-900 tracking-tight leading-[1.15]">
+                <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-slate-900 tracking-tight leading-[1.15]">
                   {articleData.title}
                 </h1>
 
@@ -820,10 +842,10 @@ function ArticleViewerContent() {
           </header>
 
           {/* Full-Bleed Content Grid */}
-          <main className="w-full px-6 lg:px-12 xl:px-16 2xl:px-24 py-10 flex-1">
-            <div className="flex flex-col lg:flex-row items-start gap-10 xl:gap-16 w-full">
+          <main className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 py-8 flex-1">
+            <div className="flex flex-col lg:flex-row items-start gap-8 xl:gap-10 w-full">
               {/* Document Container */}
-              <Card className="flex-1 min-w-0 w-full bg-white rounded-2xl border border-slate-200/80 p-6 sm:p-10 xl:p-12 shadow-xs">
+              <Card className="flex-1 min-w-0 w-full bg-white rounded-2xl border border-slate-200/80 p-6 sm:p-8 xl:p-10 shadow-xs">
                 {/* Mobile TOC Accordion */}
                 {toc.length > 0 && (
                   <Card className="block lg:hidden mb-8 bg-slate-50 border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
@@ -913,56 +935,26 @@ function ArticleViewerContent() {
                 )}
 
                 {/* Direct Support Shortcut */}
-                <Card className="bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 text-white rounded-2xl p-6 shadow-sm space-y-3.5 border border-slate-800">
-                  <div className="w-9 h-9 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center">
-                    <MessageSquare className="w-5 h-5" />
-                  </div>
-                  <div>
+                <Card className="bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 text-white rounded-2xl p-5 shadow-sm space-y-3 border border-slate-800">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center shrink-0">
+                      <MessageSquare className="w-4 h-4" />
+                    </div>
                     <h4 className="font-bold text-sm text-white">
                       Need Direct Assistance?
                     </h4>
-                    <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                      Our helpdesk specialists are ready to help you with
-                      technical requests.
-                    </p>
                   </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Submit a support request directly to our helpdesk specialists.
+                  </p>
                   <Button
                     type="button"
                     onClick={handleSubmitTicket}
-                    className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer min-h-[40px]"
+                    className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer min-h-[38px]"
                   >
                     <span>Submit Support Request</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </Button>
-                </Card>
-
-                {/* Document Utilities */}
-                <Card className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-3">
-                  <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                    Article Tools
-                  </h4>
-                  <div className="space-y-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={handleCopyLink}
-                      className="w-full flex items-center justify-between px-3.5 py-2.5 h-auto text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100/80 rounded-xl transition-colors cursor-pointer border border-slate-200"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Share2 className="w-3.5 h-3.5 text-slate-400" />
-                        <span>Copy share link</span>
-                      </span>
-                      {copiedLink ? (
-                        <span className="text-emerald-600 font-bold flex items-center gap-1">
-                          <Check className="w-3 h-3" /> Copied
-                        </span>
-                      ) : (
-                        <Badge variant="secondary" className="text-slate-500 font-mono text-[10px] px-1.5 py-0">
-                          URL
-                        </Badge>
-                      )}
-                    </Button>
-                  </div>
                 </Card>
               </aside>
             </div>

@@ -307,12 +307,13 @@ function HelpCenterContent() {
           kbLoading={kbLoading}
           handleSelectType={handleSelectType}
           searchInputRef={searchInputRef}
-          compact={Boolean(selectedType)}
+          compact={Boolean(selectedType || spaceParamId)}
+          onBackToSpaces={handleBackToSpaces}
         />
       )}
 
       {/* MAIN BODY AREA */}
-      <main className="grow w-full px-4 sm:px-6 md:px-8 lg:px-10 xl:px-14 2xl:px-20 py-8 sm:py-12">
+      <main className="grow w-full px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 py-6 sm:py-8">
         {/* Error Alert */}
         {apiError && (
           <Card className="bg-destructive/10 border-destructive/20 text-destructive p-4 rounded-xl mb-8 flex flex-row items-start gap-3 shadow-xs max-w-4xl mx-auto">
@@ -353,7 +354,7 @@ function HelpCenterContent() {
           />
         ) : !spaceParamId ? (
           /* STATE 3: GLOBAL HELP CENTER VIEW */
-          <div className="space-y-12 sm:space-y-16 max-w-7xl mx-auto w-full">
+          <div className="space-y-10 sm:space-y-12 w-full">
             <TechnologySection />
             <OtherSolutionsSection
               spaces={spaces}

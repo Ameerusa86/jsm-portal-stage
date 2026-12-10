@@ -259,7 +259,7 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
 
                   {/* Summary & Type */}
                   <TableCell className="py-3.5 px-4">
-                    <div className="min-w-0 max-w-md">
+                    <div className="min-w-0 max-w-md xl:max-w-xl 2xl:max-w-3xl">
                       <p className="font-semibold text-foreground group-hover:text-blue-600 transition-colors truncate">
                         {ticket.summary}
                       </p>

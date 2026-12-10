@@ -106,7 +106,7 @@ export const TicketsKanban: React.FC<TicketsKanbanProps> = ({
           <div
             key={col.id}
             className={cn(
-              "rounded-2xl border p-3 flex flex-col h-[700px]",
+              "rounded-2xl border p-3 flex flex-col h-[calc(100vh-19rem)] min-h-[520px]",
               col.bg
             )}
           >

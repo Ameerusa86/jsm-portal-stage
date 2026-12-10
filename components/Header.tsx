@@ -253,9 +253,9 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="w-full border-b border-slate-800 text-white sticky top-0 z-50 backdrop-blur-xl bg-slate-900/90 transition-all pt-[env(safe-area-inset-top,0px)] shadow-lg shadow-black/20">
-      <div className="w-full px-4 sm:px-6 md:px-8 lg:px-10 xl:px-14 2xl:px-20">
-        <div className="flex items-center justify-between h-16 sm:h-18 gap-3 sm:gap-6">
+    <header className="w-full border-b border-slate-800 text-white sticky top-0 z-50 backdrop-blur-xl bg-slate-900/95 transition-all pt-[env(safe-area-inset-top,0px)] shadow-md shadow-black/15">
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12">
+        <div className="flex items-center justify-between h-15 sm:h-16 gap-3 sm:gap-6">
           {/* ========================================================= */}
           {/* LEFT: BRAND LOGO + ACTIVE BREADCRUMB + PORTALS DROPDOWN */}
           {/* ========================================================= */}
@@ -351,9 +351,8 @@ export const Header: React.FC<HeaderProps> = ({
 
                       <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
                         <span className="font-semibold uppercase tracking-wider text-[10px] text-slate-400">
-                          Available Service Desks ({filteredSpaces.length})
+                          Service Desks ({filteredSpaces.length})
                         </span>
-                        <span className="text-[10px]">Esc to close</span>
                       </div>
                     </div>
 
@@ -475,18 +474,12 @@ export const Header: React.FC<HeaderProps> = ({
               href="/tickets"
               className={cn(
                 buttonVariants({ variant: "outline", size: "sm" }),
-                "gap-1.5 sm:gap-2 px-3 sm:px-3.5 h-10 rounded-xl border-blue-500/30 hover:border-blue-400 bg-blue-600/10 hover:bg-blue-600/20 text-blue-300 hover:text-white text-xs sm:text-sm font-semibold transition-all shrink-0 group shadow-xs",
+                "gap-1.5 sm:gap-2 px-3 sm:px-3.5 h-9 rounded-xl border-blue-500/30 hover:border-blue-400 bg-blue-600/10 hover:bg-blue-600/20 text-blue-300 hover:text-white text-xs sm:text-sm font-semibold transition-all shrink-0 group shadow-xs",
               )}
               title="Custom tickets page with advanced filtering & sorting"
             >
               <LayoutList className="size-4 text-blue-400 group-hover:scale-105 transition-transform shrink-0" />
               <span className="hidden sm:inline">Custom Tickets</span>
-              <Badge
-                variant="outline"
-                className="text-[10px] font-bold px-1.5 py-0 h-4 rounded-full bg-blue-500/20 text-blue-300 border-blue-500/30"
-              >
-                New
-              </Badge>
             </Link>
 
             {/* My Tickets Button */}
@@ -497,11 +490,11 @@ export const Header: React.FC<HeaderProps> = ({
                 rel="noopener noreferrer"
                 className={cn(
                   buttonVariants({ variant: "outline", size: "sm" }),
-                  "gap-1.5 sm:gap-2 px-3 sm:px-3.5 h-10 rounded-xl border-slate-700/90 hover:border-blue-500/50 bg-slate-800/60 hover:bg-slate-800 text-slate-200 hover:text-white text-xs sm:text-sm font-semibold transition-all shrink-0 group shadow-xs",
+                  "gap-1.5 sm:gap-2 px-3 sm:px-3.5 h-9 rounded-xl border-slate-700/90 hover:border-blue-500/50 bg-slate-800/60 hover:bg-slate-800 text-slate-200 hover:text-white text-xs sm:text-sm font-semibold transition-all shrink-0 group shadow-xs",
                 )}
                 title="View all your Jira tickets and requests"
               >
-                <Ticket className="size-4 text-blue-400 group-hover:rotate-12 transition-transform shrink-0" />
+                <Ticket className="size-4 text-blue-400 shrink-0" />
                 <span className="hidden sm:inline">My Tickets</span>
                 <ExternalLink className="size-3 text-slate-500 group-hover:text-slate-300 transition-colors hidden sm:inline shrink-0" />
               </Link>
@@ -511,7 +504,7 @@ export const Header: React.FC<HeaderProps> = ({
                 variant="outline"
                 size="sm"
                 onClick={() => signIn("atlassian")}
-                className="hidden sm:inline-flex items-center gap-2 h-10 rounded-xl border-slate-800 hover:border-slate-700 text-slate-400 hover:text-slate-200 text-xs sm:text-sm font-medium transition-all"
+                className="hidden sm:inline-flex items-center gap-2 h-9 rounded-xl border-slate-800 hover:border-slate-700 text-slate-400 hover:text-slate-200 text-xs sm:text-sm font-medium transition-all"
                 title="Log in to view your tickets"
               >
                 <Ticket className="size-4 text-slate-500" />
@@ -530,7 +523,7 @@ export const Header: React.FC<HeaderProps> = ({
                   size="sm"
                   onClick={() => setDropdownOpen((prev) => !prev)}
                   className={cn(
-                    "gap-2 px-2.5 sm:px-3 h-10 rounded-xl border text-xs sm:text-sm font-medium transition-all cursor-pointer",
+                    "gap-2 px-2.5 sm:px-3 h-9 rounded-xl border text-xs sm:text-sm font-medium transition-all cursor-pointer",
                     dropdownOpen
                       ? "bg-slate-800 border-blue-500/50 text-white shadow-sm ring-2 ring-blue-500/20"
                       : "bg-slate-800 hover:bg-slate-750 border-slate-700/80 text-slate-200",
@@ -575,22 +568,16 @@ export const Header: React.FC<HeaderProps> = ({
                       </p>
                     </div>
 
-                    <div className="p-1 space-y-0.5">
+                    <div className="p-1 space-y-0.5 sm:hidden border-b border-slate-800">
                       <Link
                         href="/tickets"
                         onClick={() => setDropdownOpen(false)}
-                        className="flex items-center justify-between px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-xl transition-colors min-h-[40px] group"
+                        className="flex items-center justify-between px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-xl transition-colors min-h-[38px] group"
                       >
                         <div className="flex items-center gap-2.5">
-                          <LayoutList className="size-4 text-blue-400 group-hover:scale-110 transition-transform" />
-                          <span>Custom Tickets Page</span>
+                          <LayoutList className="size-4 text-blue-400" />
+                          <span>Custom Tickets</span>
                         </div>
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border-blue-500/30"
-                        >
-                          New
-                        </Badge>
                       </Link>
 
                       <Link
@@ -598,17 +585,17 @@ export const Header: React.FC<HeaderProps> = ({
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={() => setDropdownOpen(false)}
-                        className="flex items-center justify-between px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-xl transition-colors min-h-[40px] group"
+                        className="flex items-center justify-between px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-xl transition-colors min-h-[38px] group"
                       >
                         <div className="flex items-center gap-2.5">
-                          <Ticket className="size-4 text-blue-400 group-hover:rotate-12 transition-transform" />
-                          <span>View My Tickets</span>
+                          <Ticket className="size-4 text-blue-400" />
+                          <span>My Tickets</span>
                         </div>
                         <ExternalLink className="size-3 text-slate-500 group-hover:text-slate-300" />
                       </Link>
                     </div>
 
-                    <div className="p-1 border-t border-slate-800 pt-1 mt-1">
+                    <div className="p-1 pt-1">
                       <Button
                         type="button"
                         variant="ghost"
@@ -722,14 +709,9 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <span className="flex items-center gap-2">
                   <LayoutList className="size-4 text-blue-400" />
-                  <span>Custom Tickets Page</span>
+                  <span>Custom Tickets</span>
                 </span>
-                <Badge
-                  variant="outline"
-                  className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border-blue-500/30"
-                >
-                  New
-                </Badge>
+                <ArrowRight className="size-3.5 text-blue-400" />
               </Link>
 
               <Link

@@ -623,7 +623,7 @@ export const TicketDetailDrawer: React.FC<TicketDetailDrawerProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={`Ticket ${ticketKey || "Details"}`}
-        className="relative z-50 w-full max-w-2xl bg-white shadow-2xl flex flex-col h-full border-l border-slate-200/80 animate-slide-in-right overflow-hidden focus:outline-none"
+        className="relative z-50 w-full max-w-2xl xl:max-w-3xl bg-white shadow-2xl flex flex-col h-full border-l border-slate-200/80 animate-slide-in-right overflow-hidden focus:outline-none"
       >
         {/* Top Header Bar */}
         <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-4 bg-slate-50/50 shrink-0">

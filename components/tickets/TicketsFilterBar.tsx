@@ -274,16 +274,18 @@ export const TicketsFilterBar: React.FC<TicketsFilterBarProps> = ({
             variant={showColumnModal || filters.columnFilters.length > 0 ? "secondary" : "outline"}
             size="sm"
             onClick={() => setShowColumnModal((prev) => !prev)}
-            className="cursor-pointer gap-1.5 font-bold shadow-2xs bg-white border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl"
+            className="cursor-pointer gap-1.5 font-semibold shadow-2xs bg-white border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl h-8"
           >
             <Filter className="size-3.5 text-primary" />
-            <span>Filter by Column...</span>
-            <Badge
-              variant="default"
-              className="text-[10px] font-mono px-1.5 py-0 h-4 min-w-4 rounded-full"
-            >
-              {filters.columnFilters.length}
-            </Badge>
+            <span>Column Filter</span>
+            {filters.columnFilters.length > 0 && (
+              <Badge
+                variant="default"
+                className="text-[10px] font-mono px-1.5 py-0 h-4 min-w-4 rounded-full"
+              >
+                {filters.columnFilters.length}
+              </Badge>
+            )}
           </Button>
 
           {/* Column Filter Interactive Modal / Flyout */}
@@ -291,7 +293,7 @@ export const TicketsFilterBar: React.FC<TicketsFilterBarProps> = ({
             <Card className="absolute left-0 mt-2 w-80 sm:w-96 bg-white border border-slate-200 shadow-xl p-4 z-50 text-left animate-in fade-in zoom-in-95 duration-150 rounded-2xl">
               <div className="flex items-center justify-between pb-2 border-b border-slate-100 mb-3">
                 <span className="text-xs font-bold text-foreground">
-                  Filter by Column of Your Choice
+                  Add Column Filter
                 </span>
                 <Button
                   type="button"
