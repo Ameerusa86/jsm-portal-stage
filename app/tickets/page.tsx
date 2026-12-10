@@ -1,24 +1,30 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback, Suspense } from "react";
+import React, {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+  Suspense,
+} from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  Ticket,
-  Search,
-  Filter,
   Plus,
   RefreshCw,
-  SlidersHorizontal,
   Inbox,
   AlertCircle,
-  HelpCircle,
   RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  CloudDownload,
 } from "lucide-react";
 import Link from "next/link";
 
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
-import { TicketItem } from "@/types/jsm";
+import { PaginatedTicketsResponse, TicketItem } from "@/types/jsm";
 
 import { TicketsHeader } from "@/components/tickets/TicketsHeader";
 import { TicketsStats } from "@/components/tickets/TicketsStats";
@@ -27,39 +33,102 @@ import {
   FilterState,
   ViewMode,
   SortOption,
-  ColumnFilterItem,
 } from "@/components/tickets/TicketsFilterBar";
 import { TicketsGrid } from "@/components/tickets/TicketsGrid";
 import { TicketsTable } from "@/components/tickets/TicketsTable";
-import { TicketsKanban } from "@/components/tickets/TicketsKanban";
 import { TicketDetailDrawer } from "@/components/tickets/TicketDetailDrawer";
 import { getStatusStyle } from "@/components/tickets/TicketBadge";
 import { exportTicketsToCsv } from "@/components/tickets/TicketExport";
 import { Card } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+
+const VIEW_MODE_STORAGE_KEY = "jsm_tickets_view_mode";
+
+function resolveInitialViewMode(urlView: string | null): ViewMode {
+  if (urlView === "table" || urlView === "grid") {
+    return urlView;
+  }
+  if (typeof window !== "undefined") {
+    const saved = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+    if (saved === "table" || saved === "grid") {
+      return saved;
+    }
+  }
+  return "grid";
+}
+
+function getPriorityRank(name?: string): number {
+  const p = (name || "").toLowerCase();
+  if (p.includes("highest") || p.includes("critical") || p.includes("urgent")) {
+    return 5;
+  }
+  if (p.includes("high")) return 4;
+  if (p.includes("lowest")) return 1;
+  if (p.includes("low")) return 2;
+  return 3; // Medium / default
+}
+
+function compareText(a?: string | null, b?: string | null): number {
+  return (a || "").localeCompare(b || "", undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+}
+
+function buildPageNumbers(current: number, total: number): Array<number | "ellipsis"> {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const pages: Array<number | "ellipsis"> = [1];
+  if (current > 3) {
+    pages.push("ellipsis");
+  }
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  for (let p = start; p <= end; p++) {
+    pages.push(p);
+  }
+  if (current < total - 2) {
+    pages.push("ellipsis");
+  }
+  pages.push(total);
+  return pages;
+}
 
 function TicketsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  // Tickets state
+  // Tickets & server cursor pagination state
   const [tickets, setTickets] = useState<TicketItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [nextPageToken, setNextPageToken] = useState<string | null>(null);
+  const [nextStartAt, setNextStartAt] = useState<number | null>(null);
+  const [hasMoreFromServer, setHasMoreFromServer] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadedExtraPagesRef = useRef(false);
 
-  // Selected ticket for drawer synchronized with URL query param
-  const [selectedTicketKey, setSelectedTicketKey] = useState<string | null>(
-    searchParams.get("id")
-  );
+  // Client pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
 
-  useEffect(() => {
-    setSelectedTicketKey(searchParams.get("id"));
-  }, [searchParams]);
+  // Derive selected ticket key from URL with instant optimistic override (no setState-in-effect)
+  const urlTicketKey = searchParams.get("id");
+  const [optimisticTicket, setOptimisticTicket] = useState<{
+    baseUrlKey: string | null;
+    targetKey: string | null;
+  } | null>(null);
+
+  const selectedTicketKey =
+    optimisticTicket && optimisticTicket.baseUrlKey === urlTicketKey
+      ? optimisticTicket.targetKey
+      : urlTicketKey;
 
   // Filter state
-  const [filters, setFilters] = useState<FilterState>({
+  const [filters, setFilters] = useState<FilterState>(() => ({
     searchQuery: searchParams.get("q") || "",
     statusCategory: searchParams.get("status") || "all",
     space: searchParams.get("space") || "all",
@@ -67,9 +136,9 @@ function TicketsContent() {
     priority: searchParams.get("priority") || "all",
     dateRange: searchParams.get("date") || "all",
     sortBy: "created-desc",
-    viewMode: (searchParams.get("view") as ViewMode) || "grid",
+    viewMode: resolveInitialViewMode(searchParams.get("view")),
     columnFilters: [],
-  });
+  }));
 
   const [currentTime] = useState(() => Date.now());
 
@@ -77,20 +146,50 @@ function TicketsContent() {
   useEffect(() => {
     let ignore = false;
 
-    const fetchTickets = async (isInitial = false) => {
+    const fetchFirstPage = async (isInitial = false) => {
       try {
-        const res = await fetch("/api/jsm/tickets", { cache: "no-store" });
+        const res = await fetch("/api/jsm/tickets?paginate=true&limit=100", {
+          cache: "no-store",
+        });
         if (!res.ok) {
           throw new Error("Failed to load your tickets from Jira");
         }
-        const data: TicketItem[] = await res.json();
+        const payload = (await res.json()) as
+          | PaginatedTicketsResponse
+          | TicketItem[];
+
+        const pageTickets = Array.isArray(payload)
+          ? payload
+          : Array.isArray(payload.tickets)
+          ? payload.tickets
+          : [];
+
         if (!ignore) {
-          setTickets(Array.isArray(data) ? data : []);
+          setTickets((prev) => {
+            if (!loadedExtraPagesRef.current || prev.length === 0) {
+              return pageTickets;
+            }
+            // Preserve older loaded pages while updating any refreshed tickets from page 1
+            const freshByKey = new Map(pageTickets.map((t) => [t.key, t]));
+            const olderRemaining = prev.filter((t) => !freshByKey.has(t.key));
+            return [...pageTickets, ...olderRemaining];
+          });
+
+          if (!Array.isArray(payload) && !loadedExtraPagesRef.current) {
+            setNextPageToken(payload.nextPageToken || null);
+            setNextStartAt(
+              typeof payload.nextStartAt === "number"
+                ? payload.nextStartAt
+                : null
+            );
+            setHasMoreFromServer(Boolean(payload.hasMore));
+          }
           setError(null);
         }
       } catch (err) {
         if (!ignore && isInitial) {
-          const msg = err instanceof Error ? err.message : "Error loading tickets";
+          const msg =
+            err instanceof Error ? err.message : "Error loading tickets";
           setError(msg);
         }
       } finally {
@@ -100,20 +199,17 @@ function TicketsContent() {
       }
     };
 
-    // 1. Initial load
-    void fetchTickets(true);
+    void fetchFirstPage(true);
 
-    // 2. Auto-polling interval every 25 seconds
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        void fetchTickets(false);
+        void fetchFirstPage(false);
       }
     }, 25000);
 
-    // 3. Immediate update when tab/window regains user focus
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === "visible") {
-        void fetchTickets(false);
+        void fetchFirstPage(false);
       }
     };
 
@@ -128,24 +224,87 @@ function TicketsContent() {
     };
   }, []);
 
-  // Manual retry handler (used in error banner)
+  // Manual retry handler
   const handleRefresh = useCallback(async () => {
-    setRefreshing(true);
     try {
-      const res = await fetch("/api/jsm/tickets", { cache: "no-store" });
+      const res = await fetch("/api/jsm/tickets?paginate=true&limit=100", {
+        cache: "no-store",
+      });
       if (!res.ok) {
         throw new Error("Failed to load your tickets from Jira");
       }
-      const data: TicketItem[] = await res.json();
-      setTickets(Array.isArray(data) ? data : []);
+      const payload = (await res.json()) as PaginatedTicketsResponse;
+      loadedExtraPagesRef.current = false;
+      setTickets(Array.isArray(payload.tickets) ? payload.tickets : []);
+      setNextPageToken(payload.nextPageToken || null);
+      setNextStartAt(
+        typeof payload.nextStartAt === "number" ? payload.nextStartAt : null
+      );
+      setHasMoreFromServer(Boolean(payload.hasMore));
       setError(null);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Error loading tickets";
       setError(msg);
-    } finally {
-      setRefreshing(false);
     }
   }, []);
+
+  // Load older tickets beyond the initial 100-ticket batch from Jira Cloud
+  const handleLoadMoreFromJira = async () => {
+    if (loadingMore || !hasMoreFromServer) return;
+    setLoadingMore(true);
+
+    try {
+      const params = new URLSearchParams({
+        paginate: "true",
+        limit: "100",
+      });
+      if (nextPageToken) {
+        params.set("nextPageToken", nextPageToken);
+      } else if (nextStartAt !== null) {
+        params.set("startAt", String(nextStartAt));
+      }
+
+      const res = await fetch(`/api/jsm/tickets?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        throw new Error("Failed to load additional tickets from Jira.");
+      }
+
+      const payload = (await res.json()) as PaginatedTicketsResponse;
+      const incoming = Array.isArray(payload.tickets) ? payload.tickets : [];
+
+      loadedExtraPagesRef.current = true;
+      let addedCount = 0;
+
+      setTickets((prev) => {
+        const seen = new Set(prev.map((t) => t.key));
+        const uniqueIncoming = incoming.filter((t) => !seen.has(t.key));
+        addedCount = uniqueIncoming.length;
+        return [...prev, ...uniqueIncoming];
+      });
+
+      setNextPageToken(payload.nextPageToken || null);
+      setNextStartAt(
+        typeof payload.nextStartAt === "number" ? payload.nextStartAt : null
+      );
+      setHasMoreFromServer(Boolean(payload.hasMore) && incoming.length > 0);
+
+      toast.success("Loaded More Tickets", {
+        description:
+          addedCount > 0
+            ? `Fetched ${addedCount} additional request(s) from Jira.`
+            : "All available requests have been loaded.",
+      });
+    } catch (err) {
+      toast.error("Could Not Load More Tickets", {
+        description:
+          err instanceof Error ? err.message : "Error fetching next batch.",
+      });
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   // Filter mutation helper
   const handleFilterChange = <K extends keyof FilterState>(
@@ -153,11 +312,17 @@ function TicketsContent() {
     value: FilterState[K]
   ) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
+    if (key === "viewMode" && typeof window !== "undefined") {
+      window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, String(value));
+    }
+    if (key !== "viewMode") {
+      setCurrentPage(1);
+    }
   };
 
   // Reset filters
   const handleResetFilters = () => {
-    setFilters({
+    setFilters((prev) => ({
       searchQuery: "",
       statusCategory: "all",
       space: "all",
@@ -165,9 +330,10 @@ function TicketsContent() {
       priority: "all",
       dateRange: "all",
       sortBy: "created-desc",
-      viewMode: filters.viewMode,
+      viewMode: prev.viewMode,
       columnFilters: [],
-    });
+    }));
+    setCurrentPage(1);
   };
 
   // Available spaces derived from data
@@ -306,7 +472,9 @@ function TicketsContent() {
         const p = (t.priority?.name || "").toLowerCase();
         if (filters.priority === "highest") {
           return (
-            p.includes("highest") || p.includes("critical") || p.includes("urgent")
+            p.includes("highest") ||
+            p.includes("critical") ||
+            p.includes("urgent")
           );
         }
         if (filters.priority === "high") {
@@ -340,7 +508,7 @@ function TicketsContent() {
       });
     }
 
-    // 8. Multi-directional Sorting
+    // 8. Multi-directional Sorting (with natural numeric ordering for ticket keys)
     result.sort((a, b) => {
       const timeA = new Date(a.updated || a.created || 0).getTime();
       const timeB = new Date(b.updated || b.created || 0).getTime();
@@ -357,36 +525,84 @@ function TicketsContent() {
         case "updated-asc":
           return timeA - timeB;
         case "key-asc":
-          return (a.key || "").localeCompare(b.key || "");
+          return compareText(a.key, b.key);
+        case "key-desc":
+          return compareText(b.key, a.key);
         case "summary-asc":
-          return (a.summary || "").localeCompare(b.summary || "");
-        case "priority-desc": {
-          const pOrder: Record<string, number> = {
-            highest: 5,
-            critical: 5,
-            urgent: 5,
-            high: 4,
-            medium: 3,
-            low: 2,
-            lowest: 1,
-          };
-          const scoreA =
-            pOrder[(a.priority?.name || "").toLowerCase()] || 3;
-          const scoreB =
-            pOrder[(b.priority?.name || "").toLowerCase()] || 3;
-          return scoreB - scoreA;
-        }
+          return compareText(a.summary, b.summary);
+        case "summary-desc":
+          return compareText(b.summary, a.summary);
+        case "client-asc":
+          return compareText(
+            a.clientName || a.organization || "\uffff",
+            b.clientName || b.organization || "\uffff"
+          );
+        case "client-desc":
+          return compareText(
+            b.clientName || b.organization || "",
+            a.clientName || a.organization || ""
+          );
+        case "space-asc":
+          return compareText(
+            a.projectName || a.projectKey,
+            b.projectName || b.projectKey
+          );
+        case "space-desc":
+          return compareText(
+            b.projectName || b.projectKey,
+            a.projectName || a.projectKey
+          );
+        case "status-asc":
+          return compareText(a.status, b.status);
+        case "status-desc":
+          return compareText(b.status, a.status);
+        case "assignee-asc":
+          return compareText(
+            a.assignee?.displayName || "\uffff",
+            b.assignee?.displayName || "\uffff"
+          );
+        case "assignee-desc":
+          return compareText(
+            b.assignee?.displayName || "",
+            a.assignee?.displayName || ""
+          );
+        case "priority-desc":
+          return (
+            getPriorityRank(b.priority?.name) -
+            getPriorityRank(a.priority?.name)
+          );
+        case "priority-asc":
+          return (
+            getPriorityRank(a.priority?.name) -
+            getPriorityRank(b.priority?.name)
+          );
         default:
           return createB - createA;
       }
     });
 
     return result;
-  }, [tickets, filters]);
+  }, [tickets, filters, currentTime]);
+
+  // Client-side pagination slicing
+  const totalPages = Math.max(1, Math.ceil(filteredTickets.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * pageSize;
+  const endIndex = Math.min(startIndex + pageSize, filteredTickets.length);
+
+  const paginatedTickets = useMemo(
+    () => filteredTickets.slice(startIndex, endIndex),
+    [filteredTickets, startIndex, endIndex]
+  );
+
+  const pageNumbers = useMemo(
+    () => buildPageNumbers(safePage, totalPages),
+    [safePage, totalPages]
+  );
 
   // Drawer handlers
   const handleSelectTicket = (ticket: TicketItem) => {
-    setSelectedTicketKey(ticket.key);
+    setOptimisticTicket({ baseUrlKey: urlTicketKey, targetKey: ticket.key });
     const params = new URLSearchParams(window.location.search);
     params.set("id", ticket.key);
     const qs = params.toString();
@@ -394,21 +610,25 @@ function TicketsContent() {
   };
 
   const handleCloseDrawer = () => {
-    setSelectedTicketKey(null);
+    setOptimisticTicket({ baseUrlKey: urlTicketKey, targetKey: null });
     const params = new URLSearchParams(window.location.search);
     params.delete("id");
     const qs = params.toString();
     router.replace(qs ? `/tickets?${qs}` : "/tickets", { scroll: false });
   };
 
-  const handleTicketStatusUpdated = (key: string, newStatus: string) => {
+  const handleTicketStatusUpdated = (
+    key: string,
+    newStatus: string,
+    cancellationRequested?: boolean
+  ) => {
     setTickets((prev) =>
       prev.map((t) =>
         t.key === key
           ? {
               ...t,
               status: newStatus,
-              statusCategory: "done",
+              statusCategory: cancellationRequested ? "indeterminate" : "done",
               updated: new Date().toISOString(),
             }
           : t
@@ -467,7 +687,8 @@ function TicketsContent() {
                 Loading your tickets...
               </p>
               <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                Fetching current status, client information, and SLA metrics from Jira Cloud.
+                Fetching current status, client information, and SLA metrics from
+                Jira Cloud.
               </p>
             </div>
           ) : error ? (
@@ -498,8 +719,9 @@ function TicketsContent() {
                   No matching requests found
                 </h3>
                 <p className="text-xs text-muted-foreground max-w-md mx-auto mt-1">
-                  We couldn&rsquo;t find any tickets matching your selected criteria.
-                  Try adjusting your column filter or resetting all filters.
+                  We couldn&rsquo;t find any tickets matching your selected
+                  criteria. Try adjusting your column filter or resetting all
+                  filters.
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -513,6 +735,23 @@ function TicketsContent() {
                   <RotateCcw className="size-3.5" />
                   <span>Reset Filters</span>
                 </Button>
+                {hasMoreFromServer && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={loadingMore}
+                    onClick={handleLoadMoreFromJira}
+                    className="cursor-pointer gap-1.5"
+                  >
+                    {loadingMore ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <CloudDownload className="size-3.5" />
+                    )}
+                    <span>Search Older Tickets in Jira</span>
+                  </Button>
+                )}
                 <Link
                   href="/"
                   className={cn(
@@ -526,10 +765,10 @@ function TicketsContent() {
               </div>
             </Card>
           ) : (
-            <div>
+            <div className="space-y-4">
               {filters.viewMode === "grid" && (
                 <TicketsGrid
-                  tickets={filteredTickets}
+                  tickets={paginatedTickets}
                   onSelectTicket={handleSelectTicket}
                   selectedTicketKey={selectedTicketKey}
                 />
@@ -537,18 +776,136 @@ function TicketsContent() {
 
               {filters.viewMode === "table" && (
                 <TicketsTable
-                  tickets={filteredTickets}
+                  tickets={paginatedTickets}
                   onSelectTicket={handleSelectTicket}
                   selectedTicketKey={selectedTicketKey}
+                  sortBy={filters.sortBy}
+                  onSortChange={(nextSort: SortOption) =>
+                    handleFilterChange("sortBy", nextSort)
+                  }
                 />
               )}
 
-              {filters.viewMode === "kanban" && (
-                <TicketsKanban
-                  tickets={filteredTickets}
-                  onSelectTicket={handleSelectTicket}
-                  selectedTicketKey={selectedTicketKey}
-                />
+              {/* Pagination & "Load Older Tickets from Jira" Bar */}
+              {(totalPages > 1 ||
+                filteredTickets.length > 12 ||
+                hasMoreFromServer) && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white px-4 py-3 rounded-2xl border border-slate-200/90 shadow-xs text-xs">
+                  <div className="flex flex-wrap items-center gap-3 text-slate-600">
+                    <span>
+                      Showing{" "}
+                      <strong className="text-slate-900 font-semibold">
+                        {startIndex + 1}–{endIndex}
+                      </strong>{" "}
+                      of{" "}
+                      <strong className="text-slate-900 font-semibold">
+                        {filteredTickets.length}
+                        {hasMoreFromServer ? "+" : ""}
+                      </strong>{" "}
+                      {filteredTickets.length === 1 ? "request" : "requests"}
+                    </span>
+
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-400">Per page:</span>
+                      <select
+                        value={pageSize}
+                        onChange={(e) => {
+                          setPageSize(Number(e.target.value));
+                          setCurrentPage(1);
+                        }}
+                        aria-label="Tickets per page"
+                        className="h-7 rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500 cursor-pointer"
+                      >
+                        <option value={12}>12</option>
+                        <option value={25}>25</option>
+                        <option value={50}>50</option>
+                        <option value={100}>100</option>
+                      </select>
+                    </div>
+
+                    {hasMoreFromServer && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={loadingMore}
+                        onClick={handleLoadMoreFromJira}
+                        className="h-7 px-2.5 text-xs font-semibold rounded-lg gap-1.5 border-blue-200 bg-blue-50/60 text-blue-700 hover:bg-blue-100/70 cursor-pointer"
+                      >
+                        {loadingMore ? (
+                          <>
+                            <Loader2 className="size-3.5 animate-spin" />
+                            <span>Loading from Jira...</span>
+                          </>
+                        ) : (
+                          <>
+                            <CloudDownload className="size-3.5" />
+                            <span>Load Older Tickets</span>
+                          </>
+                        )}
+                      </Button>
+                    )}
+                  </div>
+
+                  {totalPages > 1 && (
+                    <div className="flex items-center gap-1 self-end sm:self-auto">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage <= 1}
+                        onClick={() =>
+                          setCurrentPage((p) => Math.max(1, p - 1))
+                        }
+                        className="h-8 px-2.5 text-xs rounded-xl gap-1 cursor-pointer"
+                      >
+                        <ChevronLeft className="size-3.5" />
+                        <span>Prev</span>
+                      </Button>
+
+                      {pageNumbers.map((item, idx) =>
+                        item === "ellipsis" ? (
+                          <span
+                            key={`ellipsis-${idx}`}
+                            className="px-1.5 text-slate-400 select-none"
+                          >
+                            …
+                          </span>
+                        ) : (
+                          <Button
+                            key={item}
+                            type="button"
+                            variant={item === safePage ? "default" : "ghost"}
+                            size="sm"
+                            onClick={() => setCurrentPage(item)}
+                            className={cn(
+                              "h-8 min-w-8 px-2 text-xs font-semibold rounded-xl cursor-pointer",
+                              item === safePage
+                                ? "bg-blue-600 text-white shadow-2xs"
+                                : "text-slate-600 hover:bg-slate-100"
+                            )}
+                          >
+                            {item}
+                          </Button>
+                        )
+                      )}
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage >= totalPages}
+                        onClick={() =>
+                          setCurrentPage((p) => Math.min(totalPages, p + 1))
+                        }
+                        className="h-8 px-2.5 text-xs rounded-xl gap-1 cursor-pointer"
+                      >
+                        <span>Next</span>
+                        <ChevronRight className="size-3.5" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}

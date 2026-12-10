@@ -6,11 +6,15 @@ import {
   Check,
   ExternalLink,
   ArrowRight,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
   MoveHorizontal,
 } from "lucide-react";
 import { TicketItem } from "@/types/jsm";
+import { SortOption } from "./TicketsFilterBar";
 import {
   StatusBadge,
   PriorityChip,
@@ -34,12 +38,74 @@ interface TicketsTableProps {
   tickets: TicketItem[];
   onSelectTicket: (ticket: TicketItem) => void;
   selectedTicketKey?: string | null;
+  sortBy: SortOption;
+  onSortChange: (sort: SortOption) => void;
 }
+
+interface SortColumnConfig {
+  label: string;
+  asc: SortOption;
+  desc: SortOption;
+  defaultDir?: "asc" | "desc";
+  align?: "left" | "right";
+  className?: string;
+}
+
+const SortableTableHead: React.FC<{
+  config: SortColumnConfig;
+  currentSort: SortOption;
+  onSortChange: (sort: SortOption) => void;
+}> = ({ config, currentSort, onSortChange }) => {
+  const isAsc = currentSort === config.asc;
+  const isDesc = currentSort === config.desc;
+  const isActive = isAsc || isDesc;
+
+  const handleClick = () => {
+    if (!isActive) {
+      onSortChange(config.defaultDir === "desc" ? config.desc : config.asc);
+    } else if (isAsc) {
+      onSortChange(config.desc);
+    } else {
+      onSortChange(config.asc);
+    }
+  };
+
+  return (
+    <TableHead
+      aria-sort={isAsc ? "ascending" : isDesc ? "descending" : "none"}
+      className={cn("py-0 px-0", config.className)}
+    >
+      <button
+        type="button"
+        onClick={handleClick}
+        className={cn(
+          "group/th w-full h-full py-3.5 px-4 flex items-center gap-1.5 font-bold uppercase tracking-wider text-[11px] transition-colors cursor-pointer select-none",
+          config.align === "right" ? "justify-end text-right" : "justify-start text-left",
+          isActive
+            ? "text-blue-700 bg-blue-50/50"
+            : "text-slate-500 hover:text-slate-800 hover:bg-slate-100/70"
+        )}
+        title={`Sort by ${config.label}`}
+      >
+        <span>{config.label}</span>
+        {isAsc ? (
+          <ArrowUp className="size-3.5 text-blue-600 shrink-0" />
+        ) : isDesc ? (
+          <ArrowDown className="size-3.5 text-blue-600 shrink-0" />
+        ) : (
+          <ArrowUpDown className="size-3 text-slate-400 opacity-50 group-hover/th:opacity-100 transition-opacity shrink-0" />
+        )}
+      </button>
+    </TableHead>
+  );
+};
 
 export const TicketsTable: React.FC<TicketsTableProps> = ({
   tickets,
   onSelectTicket,
   selectedTicketKey,
+  sortBy,
+  onSortChange,
 }) => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -49,7 +115,6 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
   const bottomStickyScrollRef = useRef<HTMLDivElement>(null);
 
   const [scrollWidth, setScrollWidth] = useState(0);
-  const [clientWidth, setClientWidth] = useState(0);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const [needsHorizontalScroll, setNeedsHorizontalScroll] = useState(false);
@@ -73,7 +138,6 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
     const sLeft = el.scrollLeft;
 
     setScrollWidth(sWidth);
-    setClientWidth(cWidth);
     setNeedsHorizontalScroll(sWidth > cWidth + 5);
     setCanScrollLeft(sLeft > 5);
     setCanScrollRight(sLeft + cWidth < sWidth - 5);
@@ -113,7 +177,6 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
     };
   }, [tickets, updateScrollState]);
 
-  // Synchronize top scrollbar movement to main table
   const handleTopScroll = () => {
     if (tableContainerRef.current && topScrollRef.current) {
       const sLeft = topScrollRef.current.scrollLeft;
@@ -123,7 +186,6 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
     }
   };
 
-  // Synchronize bottom sticky scrollbar movement to main table
   const handleBottomStickyScroll = () => {
     if (tableContainerRef.current && bottomStickyScrollRef.current) {
       const sLeft = bottomStickyScrollRef.current.scrollLeft;
@@ -133,7 +195,6 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
     }
   };
 
-  // Quick scroll button click handler
   const scrollByAmount = (amount: number) => {
     if (tableContainerRef.current) {
       tableContainerRef.current.scrollBy({ left: amount, behavior: "smooth" });
@@ -142,10 +203,7 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
 
   return (
     <div className="w-full space-y-2">
-      {/* ========================================================= */}
-      {/* TOP SYNCHRONIZED SCROLLBAR & CONTROLS                     */}
-      {/* Allows horizontal scrolling directly from top of table    */}
-      {/* ========================================================= */}
+      {/* TOP SYNCHRONIZED SCROLLBAR & CONTROLS */}
       {needsHorizontalScroll && (
         <div className="bg-slate-50 border border-slate-200/90 rounded-xl px-3 py-2 flex items-center justify-between gap-3 shadow-2xs">
           <div className="flex items-center gap-1.5 text-muted-foreground text-xs font-semibold shrink-0">
@@ -153,7 +211,6 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
             <span className="hidden sm:inline">Horizontal Scroll:</span>
           </div>
 
-          {/* Quick Scroll Left Button */}
           <Button
             type="button"
             variant="outline"
@@ -167,7 +224,6 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
             <ChevronLeft className="w-4 h-4" />
           </Button>
 
-          {/* Top Real Scrollbar Track */}
           <div
             ref={topScrollRef}
             onScroll={handleTopScroll}
@@ -177,7 +233,6 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
             <div style={{ width: scrollWidth, height: 1 }} />
           </div>
 
-          {/* Quick Scroll Right Button */}
           <Button
             type="button"
             variant="outline"
@@ -193,9 +248,7 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
         </div>
       )}
 
-      {/* ========================================================= */}
-      {/* MAIN DATA TABLE CONTAINER                                 */}
-      {/* ========================================================= */}
+      {/* MAIN DATA TABLE CONTAINER */}
       <div className="w-full bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-xs relative">
         <Table
           containerRef={tableContainerRef}
@@ -203,24 +256,106 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
           className="w-full text-left text-xs border-collapse"
         >
           <TableHeader>
-            <TableRow className="border-b border-slate-200 bg-slate-50/80 text-slate-500 font-bold uppercase tracking-wider text-[11px] select-none hover:bg-slate-50/80">
-              {/* Sticky Left Column: Key */}
-              <TableHead className="py-3.5 px-4 sticky left-0 z-20 bg-slate-50 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)]">
-                Key
+            <TableRow className="border-b border-slate-200 bg-slate-50/80 text-slate-500 select-none hover:bg-slate-50/80">
+              <SortableTableHead
+                config={{
+                  label: "Key",
+                  asc: "key-asc",
+                  desc: "key-desc",
+                  defaultDir: "asc",
+                  className:
+                    "sticky left-0 z-20 bg-slate-50 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)]",
+                }}
+                currentSort={sortBy}
+                onSortChange={onSortChange}
+              />
+              <SortableTableHead
+                config={{
+                  label: "Summary & Type",
+                  asc: "summary-asc",
+                  desc: "summary-desc",
+                  defaultDir: "asc",
+                  className: "min-w-[260px]",
+                }}
+                currentSort={sortBy}
+                onSortChange={onSortChange}
+              />
+              <SortableTableHead
+                config={{
+                  label: "Client / Organization",
+                  asc: "client-asc",
+                  desc: "client-desc",
+                  defaultDir: "asc",
+                  className: "min-w-[200px]",
+                }}
+                currentSort={sortBy}
+                onSortChange={onSortChange}
+              />
+              <SortableTableHead
+                config={{
+                  label: "Department",
+                  asc: "space-asc",
+                  desc: "space-desc",
+                  defaultDir: "asc",
+                  className: "min-w-[140px]",
+                }}
+                currentSort={sortBy}
+                onSortChange={onSortChange}
+              />
+              <SortableTableHead
+                config={{
+                  label: "Status",
+                  asc: "status-asc",
+                  desc: "status-desc",
+                  defaultDir: "asc",
+                  className: "min-w-[140px]",
+                }}
+                currentSort={sortBy}
+                onSortChange={onSortChange}
+              />
+              <SortableTableHead
+                config={{
+                  label: "Priority",
+                  asc: "priority-asc",
+                  desc: "priority-desc",
+                  defaultDir: "desc",
+                  className: "min-w-[110px]",
+                }}
+                currentSort={sortBy}
+                onSortChange={onSortChange}
+              />
+              <SortableTableHead
+                config={{
+                  label: "Assignee",
+                  asc: "assignee-asc",
+                  desc: "assignee-desc",
+                  defaultDir: "asc",
+                  className: "min-w-[150px]",
+                }}
+                currentSort={sortBy}
+                onSortChange={onSortChange}
+              />
+              <SortableTableHead
+                config={{
+                  label: "Updated",
+                  asc: "updated-asc",
+                  desc: "updated-desc",
+                  defaultDir: "desc",
+                  align: "right",
+                  className: "min-w-[120px]",
+                }}
+                currentSort={sortBy}
+                onSortChange={onSortChange}
+              />
+              <TableHead className="py-3.5 px-4 text-center min-w-[90px] font-bold uppercase tracking-wider text-[11px] text-slate-500">
+                Actions
               </TableHead>
-              <TableHead className="py-3.5 px-4 min-w-[260px]">Summary & Type</TableHead>
-              <TableHead className="py-3.5 px-4 min-w-[200px]">Client / Organization</TableHead>
-              <TableHead className="py-3.5 px-4 min-w-[140px]">Department</TableHead>
-              <TableHead className="py-3.5 px-4 min-w-[130px]">Status</TableHead>
-              <TableHead className="py-3.5 px-4 min-w-[100px]">Priority</TableHead>
-              <TableHead className="py-3.5 px-4 min-w-[140px]">Assignee</TableHead>
-              <TableHead className="py-3.5 px-4 text-right min-w-[110px]">Updated</TableHead>
-              <TableHead className="py-3.5 px-4 text-center min-w-[90px]">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody className="text-foreground">
             {tickets.map((ticket) => {
               const isSelected = selectedTicketKey === ticket.key;
+              const clientLabel = ticket.clientName || ticket.organization;
 
               return (
                 <TableRow
@@ -228,7 +363,8 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
                   onClick={() => onSelectTicket(ticket)}
                   className={cn(
                     "group transition-colors cursor-pointer hover:bg-muted/40",
-                    isSelected && "bg-blue-50/50 font-medium dark:bg-blue-950/20"
+                    isSelected &&
+                      "bg-blue-50/50 font-medium dark:bg-blue-950/20"
                   )}
                 >
                   {/* Sticky Left Column: Key */}
@@ -271,9 +407,11 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
 
                   {/* Client / Organization */}
                   <TableCell className="py-3.5 px-4 whitespace-nowrap">
-                    <ClientBadge
-                      clientName={ticket.clientName || ticket.organization}
-                    />
+                    {clientLabel ? (
+                      <ClientBadge clientName={clientLabel} />
+                    ) : (
+                      <span className="text-slate-400 text-[11px]">—</span>
+                    )}
                   </TableCell>
 
                   {/* Department */}
@@ -306,7 +444,10 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
                   <TableCell className="py-3.5 px-4 whitespace-nowrap">
                     {ticket.assignee?.displayName ? (
                       <div className="flex items-center gap-1.5 text-xs text-foreground">
-                        <Avatar size="sm" className="size-5 border border-slate-200">
+                        <Avatar
+                          size="sm"
+                          className="size-5 border border-slate-200"
+                        >
                           {ticket.assignee.avatarUrl && (
                             <AvatarImage
                               src={ticket.assignee.avatarUrl}
@@ -314,7 +455,9 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
                             />
                           )}
                           <AvatarFallback className="bg-blue-100 text-blue-700 text-[10px] font-bold">
-                            {ticket.assignee.displayName.charAt(0).toUpperCase()}
+                            {ticket.assignee.displayName
+                              .charAt(0)
+                              .toUpperCase()}
                           </AvatarFallback>
                         </Avatar>
                         <span className="truncate max-w-[130px] font-medium">
@@ -357,7 +500,11 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
                           size="icon-xs"
                           onClick={(e) => {
                             e.stopPropagation();
-                            window.open(ticket.portalUrl, "_blank", "noopener,noreferrer");
+                            window.open(
+                              ticket.portalUrl,
+                              "_blank",
+                              "noopener,noreferrer"
+                            );
                           }}
                           className="cursor-pointer"
                           title="Open in native Jira portal"
@@ -373,11 +520,7 @@ export const TicketsTable: React.FC<TicketsTableProps> = ({
           </TableBody>
         </Table>
 
-        {/* ========================================================= */}
-        {/* STICKY BOTTOM FLOATING SCROLLBAR                          */}
-        {/* Sticks to bottom of viewport so users don't have to       */}
-        {/* scroll all the way down to the end of the table to scroll */}
-        {/* ========================================================= */}
+        {/* STICKY BOTTOM FLOATING SCROLLBAR */}
         {needsHorizontalScroll && (
           <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur-xs border-t border-slate-200 py-2 px-4 flex items-center justify-between gap-3 shadow-md">
             <span className="text-[11px] font-semibold text-muted-foreground shrink-0">

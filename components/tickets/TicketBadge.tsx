@@ -68,7 +68,21 @@ export function getStatusStyle(
   const s = statusName.toLowerCase();
   const cat = (statusCategory || "").toLowerCase();
 
-  // 1. Done / Resolved / Closed
+  // 1. Canceled / Withdrawn (excluding active "Cancellation Requested")
+  if (
+    !s.includes("cancellation requested") &&
+    (cat === "canceled" || s.includes("cancel") || s.includes("withdraw"))
+  ) {
+    return {
+      label: statusName || "Canceled",
+      bg: "bg-rose-50 text-rose-700 border-rose-200/90 hover:bg-rose-100/80",
+      dot: "bg-rose-500",
+      icon: XCircle,
+      categoryKey: "canceled",
+    };
+  }
+
+  // 2. Done / Resolved / Closed
   if (
     cat === "done" ||
     s.includes("resolved") ||
@@ -85,7 +99,7 @@ export function getStatusStyle(
     };
   }
 
-  // 2. Waiting for customer
+  // 3. Waiting for customer
   if (
     s.includes("waiting for customer") ||
     s.includes("need info") ||
@@ -101,7 +115,7 @@ export function getStatusStyle(
     };
   }
 
-  // 3. Waiting for support / New
+  // 4. Waiting for support / New
   if (
     cat === "new" ||
     s.includes("waiting for support") ||
@@ -115,17 +129,6 @@ export function getStatusStyle(
       dot: "bg-purple-500",
       icon: HelpCircle,
       categoryKey: "new",
-    };
-  }
-
-  // 4. Canceled
-  if (s.includes("cancel")) {
-    return {
-      label: statusName || "Canceled",
-      bg: "bg-rose-50 text-rose-700 border-rose-200/90 hover:bg-rose-100/80",
-      dot: "bg-rose-500",
-      icon: XCircle,
-      categoryKey: "canceled",
     };
   }
 

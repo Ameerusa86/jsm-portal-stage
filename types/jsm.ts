@@ -226,6 +226,34 @@ export interface TicketStatusItem {
   statusDate: string | null;
 }
 
+export interface TicketAttachment {
+  id: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  created?: string | null;
+  author?: {
+    displayName?: string;
+    avatarUrl?: string;
+  };
+  url: string;
+  thumbnailUrl?: string;
+  isImage?: boolean;
+}
+
+export interface TicketFieldValue {
+  fieldId: string;
+  label: string;
+  value: string;
+}
+
+export interface TicketParticipant {
+  accountId?: string;
+  displayName: string;
+  emailAddress?: string;
+  avatarUrl?: string;
+}
+
 export interface TicketCommentItem {
   id: string;
   author: {
@@ -237,15 +265,18 @@ export interface TicketCommentItem {
   body: string;
   created: string;
   isPublic?: boolean;
+  attachments?: TicketAttachment[];
 }
 
 export interface TicketDetail {
   id: string;
   key: string;
   summary: string;
+  description?: string | null;
   status: string;
   statusCategory?: "NEW" | "INDETERMINATE" | "DONE" | string;
   type: string;
+  typeIconUrl?: string;
   clientName?: string | null;
   organization?: string | null;
   created: string | null;
@@ -267,11 +298,21 @@ export interface TicketDetail {
     name?: string;
     date?: string;
   };
+  requestFields?: TicketFieldValue[];
+  attachments?: TicketAttachment[];
+  participants?: TicketParticipant[];
   statusHistory: TicketStatusItem[];
   comments: TicketCommentItem[];
   serviceDeskId?: string;
   portalUrl?: string;
   backendUrl?: string;
+}
+
+export interface PaginatedTicketsResponse {
+  tickets: TicketItem[];
+  nextPageToken?: string | null;
+  nextStartAt?: number | null;
+  hasMore: boolean;
 }
 
 export interface JsmSpace {

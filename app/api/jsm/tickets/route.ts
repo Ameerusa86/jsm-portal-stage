@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getJiraAuthContext } from "@/lib/jira";
-import { TicketItem } from "@/types/jsm";
+import { PaginatedTicketsResponse, TicketItem } from "@/types/jsm";
 
 interface JiraSearchResponse {
   issues?: Array<{
@@ -22,6 +22,16 @@ interface JiraSearchResponse {
       issuetype?: {
         name?: string;
         iconUrl?: string;
+      };
+      customfield_10010?: {
+        requestType?: {
+          name?: string;
+          icon?: {
+            _links?: {
+              iconUrls?: Record<string, string>;
+            };
+          };
+        };
       };
       project?: {
         id?: string;
@@ -52,6 +62,11 @@ interface JiraSearchResponse {
       };
     };
   }>;
+  nextPageToken?: string;
+  isLast?: boolean;
+  startAt?: number;
+  maxResults?: number;
+  total?: number;
 }
 
 function resolveStatusCategory(
@@ -87,10 +102,18 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const searchParam = searchParams.get("search") || searchParams.get("q") || "";
   const spaceParam = searchParams.get("space") || searchParams.get("project") || "";
-  const statusParam = searchParams.get("status") || "";
   const columnParam = searchParams.get("column") || "";
   const valueParam = searchParams.get("value") || "";
-  const limitParam = parseInt(searchParams.get("limit") || "100", 10);
+  const rawLimit = parseInt(searchParams.get("limit") || "100", 10);
+  const limitParam = Number.isFinite(rawLimit)
+    ? Math.min(Math.max(rawLimit, 1), 100)
+    : 100;
+  const nextPageTokenParam = searchParams.get("nextPageToken")?.trim() || "";
+  const rawStartAt = parseInt(searchParams.get("startAt") || "0", 10);
+  const startAtParam = Number.isFinite(rawStartAt) && rawStartAt > 0 ? rawStartAt : 0;
+  const paginateMode =
+    searchParams.get("paginate") === "true" ||
+    searchParams.get("paginate") === "1";
 
   const authCtx = await getJiraAuthContext();
 
@@ -186,13 +209,27 @@ export async function GET(req: Request) {
     : `ORDER BY created DESC`;
 
   const fields =
-    "summary,created,updated,status,issuetype,project,priority,reporter,assignee,resolution,organizations";
+    "summary,created,updated,status,issuetype,project,priority,reporter,assignee,resolution,organizations,customfield_10010";
+
+  const emptyResponse = () =>
+    paginateMode
+      ? NextResponse.json<PaginatedTicketsResponse>({
+          tickets: [],
+          nextPageToken: null,
+          nextStartAt: null,
+          hasMore: false,
+        })
+      : NextResponse.json([]);
 
   try {
+    const tokenQs = nextPageTokenParam
+      ? `&nextPageToken=${encodeURIComponent(nextPageTokenParam)}`
+      : "";
+
     const response = await fetch(
       `${authCtx.baseUrl}/rest/api/3/search/jql?jql=${encodeURIComponent(
         jql
-      )}&maxResults=${limitParam}&fields=${fields}`,
+      )}&maxResults=${limitParam}&fields=${fields}${tokenQs}`,
       {
         headers: {
           Authorization: authCtx.authHeader,
@@ -203,6 +240,9 @@ export async function GET(req: Request) {
     );
 
     let issues: JiraSearchResponse["issues"] = [];
+    let nextPageToken: string | null = null;
+    let nextStartAt: number | null = null;
+    let hasMore = false;
 
     if (!response.ok) {
       // If reporter = "email" failed with 400 (because this brand-new user has never created a Jira ticket yet),
@@ -213,7 +253,7 @@ export async function GET(req: Request) {
         const descRes = await fetch(
           `${authCtx.baseUrl}/rest/api/3/search/jql?jql=${encodeURIComponent(
             descJql
-          )}&maxResults=${limitParam}&fields=${fields}`,
+          )}&maxResults=${limitParam}&fields=${fields}${tokenQs}`,
           {
             headers: {
               Authorization: authCtx.authHeader,
@@ -225,15 +265,17 @@ export async function GET(req: Request) {
         if (descRes.ok) {
           const descData = (await descRes.json()) as JiraSearchResponse;
           issues = descData.issues || [];
+          nextPageToken = descData.nextPageToken || null;
+          hasMore = Boolean(descData.nextPageToken) && descData.isLast !== true;
         } else {
-          return NextResponse.json([]);
+          return emptyResponse();
         }
       } else {
         // Fallback standard search endpoint for Jira Cloud
         const fallbackResponse = await fetch(
           `${authCtx.baseUrl}/rest/api/3/search?jql=${encodeURIComponent(
             jql
-          )}&maxResults=${limitParam}&fields=${fields}`,
+          )}&startAt=${startAtParam}&maxResults=${limitParam}&fields=${fields}`,
           {
             headers: {
               Authorization: authCtx.authHeader,
@@ -246,15 +288,23 @@ export async function GET(req: Request) {
         if (fallbackResponse.ok) {
           const fallbackData = (await fallbackResponse.json()) as JiraSearchResponse;
           issues = fallbackData.issues || [];
+          const nextOffset = (fallbackData.startAt ?? startAtParam) + issues.length;
+          hasMore =
+            typeof fallbackData.total === "number"
+              ? nextOffset < fallbackData.total
+              : issues.length === limitParam;
+          nextStartAt = hasMore ? nextOffset : null;
         } else {
           const errData = await response.json().catch(() => ({}));
           console.warn("Jira search API returned error:", errData);
-          return NextResponse.json([]);
+          return emptyResponse();
         }
       }
     } else {
       const data = (await response.json()) as JiraSearchResponse;
       issues = data.issues || [];
+      nextPageToken = data.nextPageToken || null;
+      hasMore = Boolean(data.nextPageToken) && data.isLast !== true;
     }
 
     const hostUrl =
@@ -268,10 +318,20 @@ export async function GET(req: Request) {
         issue.fields.status?.name
       );
 
-      const clientName =
-        issue.fields.organizations?.[0]?.name ||
-        issue.fields.project?.name ||
-        null;
+      const orgNames = (issue.fields.organizations || [])
+        .map((org) => org.name?.trim())
+        .filter((name): name is string => Boolean(name));
+      const clientName = orgNames.length > 0 ? orgNames.join(", ") : null;
+
+      const jsmRt = issue.fields.customfield_10010?.requestType;
+      const rtIcons = jsmRt?.icon?._links?.iconUrls;
+      const resolvedTypeName =
+        jsmRt?.name || issue.fields.issuetype?.name || "Service Request";
+      const resolvedTypeIcon =
+        rtIcons?.["48x48"] ||
+        rtIcons?.["24x24"] ||
+        rtIcons?.["16x16"] ||
+        issue.fields.issuetype?.iconUrl;
 
       return {
         id: issue.id,
@@ -286,8 +346,8 @@ export async function GET(req: Request) {
             : catKey === "new"
             ? "To Do"
             : "In Progress"),
-        type: issue.fields.issuetype?.name || "Service request",
-        typeIconUrl: issue.fields.issuetype?.iconUrl,
+        type: resolvedTypeName,
+        typeIconUrl: resolvedTypeIcon,
         clientName: clientName,
         organization: clientName,
         created: issue.fields.created || null,
@@ -322,7 +382,26 @@ export async function GET(req: Request) {
       };
     });
 
-    return NextResponse.json(mappedTickets);
+    if (paginateMode) {
+      return NextResponse.json<PaginatedTicketsResponse>({
+        tickets: mappedTickets,
+        nextPageToken,
+        nextStartAt,
+        hasMore,
+      });
+    }
+
+    const resHeaders: Record<string, string> = {
+      "X-Has-More": String(hasMore),
+    };
+    if (nextPageToken) {
+      resHeaders["X-Next-Page-Token"] = nextPageToken;
+    }
+    if (nextStartAt !== null) {
+      resHeaders["X-Next-Start-At"] = String(nextStartAt);
+    }
+
+    return NextResponse.json(mappedTickets, { headers: resHeaders });
   } catch (error: unknown) {
     const message =
       error instanceof Error ? error.message : "Unknown error occurred";

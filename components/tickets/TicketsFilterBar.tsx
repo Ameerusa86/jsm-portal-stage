@@ -7,7 +7,6 @@ import {
   ArrowUpDown,
   LayoutGrid,
   List,
-  Columns3,
   RotateCcw,
   Filter,
 } from "lucide-react";
@@ -18,15 +17,26 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
-export type ViewMode = "grid" | "table" | "kanban";
+export type ViewMode = "grid" | "table";
 export type SortOption =
-  | "updated-desc"
-  | "updated-asc"
   | "created-desc"
   | "created-asc"
+  | "updated-desc"
+  | "updated-asc"
   | "priority-desc"
+  | "priority-asc"
   | "key-asc"
-  | "summary-asc";
+  | "key-desc"
+  | "summary-asc"
+  | "summary-desc"
+  | "client-asc"
+  | "client-desc"
+  | "space-asc"
+  | "space-desc"
+  | "status-asc"
+  | "status-desc"
+  | "assignee-asc"
+  | "assignee-desc";
 
 export type FilterColumn =
   | "client"
@@ -212,8 +222,19 @@ export const TicketsFilterBar: React.FC<TicketsFilterBarProps> = ({
               <option value="created-asc">Oldest Submitted</option>
               <option value="updated-asc">Oldest Updated</option>
               <option value="priority-desc">Priority (Highest first)</option>
-              <option value="key-asc">Ticket Key (A-Z)</option>
-              <option value="summary-asc">Title (A-Z)</option>
+              <option value="priority-asc">Priority (Lowest first)</option>
+              <option value="key-asc">Ticket Key (A–Z)</option>
+              <option value="key-desc">Ticket Key (Z–A)</option>
+              <option value="summary-asc">Title (A–Z)</option>
+              <option value="summary-desc">Title (Z–A)</option>
+              <option value="client-asc">Client / Org (A–Z)</option>
+              <option value="client-desc">Client / Org (Z–A)</option>
+              <option value="space-asc">Department (A–Z)</option>
+              <option value="space-desc">Department (Z–A)</option>
+              <option value="status-asc">Status (A–Z)</option>
+              <option value="status-desc">Status (Z–A)</option>
+              <option value="assignee-asc">Assignee (A–Z)</option>
+              <option value="assignee-desc">Assignee (Z–A)</option>
             </select>
           </div>
 
@@ -246,20 +267,6 @@ export const TicketsFilterBar: React.FC<TicketsFilterBarProps> = ({
               aria-label="Dense Table View"
             >
               <List className="size-3.5" />
-            </Button>
-            <Button
-              type="button"
-              variant={filters.viewMode === "kanban" ? "secondary" : "ghost"}
-              size="icon-xs"
-              onClick={() => onChangeFilter("viewMode", "kanban")}
-              className={cn(
-                "cursor-pointer",
-                filters.viewMode === "kanban" && "bg-white text-blue-600 shadow-xs"
-              )}
-              title="Kanban Board View"
-              aria-label="Kanban Board View"
-            >
-              <Columns3 className="size-3.5" />
             </Button>
           </div>
         </div>

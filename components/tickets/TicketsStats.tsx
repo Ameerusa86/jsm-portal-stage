@@ -32,7 +32,7 @@ export const TicketsStats: React.FC<TicketsStatsProps> = ({
 
     tickets.forEach((t) => {
       const style = getStatusStyle(t.status, t.statusCategory);
-      if (style.categoryKey === "done") {
+      if (style.categoryKey === "done" || style.categoryKey === "canceled") {
         resolved++;
       } else if (style.categoryKey === "waiting-customer") {
         waitingCustomer++;
@@ -99,7 +99,7 @@ export const TicketsStats: React.FC<TicketsStatsProps> = ({
       id: "resolved",
       label: "Resolved",
       count: stats.resolved,
-      subtext: "Completed & closed",
+      subtext: "Completed, closed & canceled",
       icon: CheckCircle2,
       color: "text-emerald-600",
       bg: "bg-emerald-50 border-emerald-200/80",
