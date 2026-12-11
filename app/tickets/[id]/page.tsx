@@ -1,9 +1,3 @@
-import React from "react";
-import Link from "next/link";
-import { ArrowLeft, ExternalLink, Ticket } from "lucide-react";
-import { Header } from "@/components/Header";
-import { Footer } from "@/components/Footer";
-import { TicketDetailDrawer } from "@/components/tickets/TicketDetailDrawer";
 import { redirect } from "next/navigation";
 
 export default async function TicketDirectPage({

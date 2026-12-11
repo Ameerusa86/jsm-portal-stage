@@ -4,7 +4,6 @@ import React from "react";
 import Link from "next/link";
 import { Plus, Download, ExternalLink, Ticket } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 interface TicketsHeaderProps {
@@ -16,7 +15,6 @@ interface TicketsHeaderProps {
 export const TicketsHeader: React.FC<TicketsHeaderProps> = ({
   onExportCsv,
   totalCount,
-  isAutoUpdating = true,
 }) => {
   return (
     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-slate-200">
