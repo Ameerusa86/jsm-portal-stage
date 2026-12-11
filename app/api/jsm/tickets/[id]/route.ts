@@ -453,16 +453,27 @@ function sanitizeJiraHtml(
 ): string {
   if (!rawHtml) return "";
 
-  let pre = rawHtml
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<style[\s\S]*?<\/style>/gi, "");
+  let pre = rawHtml;
+  let previous: string;
+  do {
+    previous = pre;
+    pre = pre
+      .replace(/<script[\s\S]*?<\/script>/gi, "")
+      .replace(/<style[\s\S]*?<\/style>/gi, "");
+  } while (pre !== previous);
 
   // Convert Jira rendered user-hover mention anchors into mention tokens before tokenizing
   pre = pre.replace(
     /<a\b[^>]*class=["'][^"']*user-hover[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi,
     (fullTag, innerHtml: string) => {
+      let strippedInner = innerHtml;
+      let prevInner: string;
+      do {
+        prevInner = strippedInner;
+        strippedInner = strippedInner.replace(/<[^>]+>/g, "");
+      } while (strippedInner !== prevInner);
       const innerText = decodeHtmlEntities(
-        innerHtml.replace(/<[^>]+>/g, "")
+        strippedInner.replace(/[<>]/g, "")
       ).trim();
       const relMatch =
         fullTag.match(/\brel=["']([^"']+)["']/i) ||
@@ -625,14 +636,28 @@ function htmlToPlainText(
   userMap: Map<string, string>
 ): string {
   if (!html) return "";
-  const textWithBreaks = html
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
+
+  let cleaned = html;
+  let previous: string;
+  do {
+    previous = cleaned;
+    cleaned = cleaned
+      .replace(/<script[\s\S]*?<\/script>/gi, "")
+      .replace(/<style[\s\S]*?<\/style>/gi, "");
+  } while (cleaned !== previous);
+
+  let textWithBreaks = cleaned
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|li|tr|blockquote|pre|h[1-6])>/gi, "\n")
     .replace(/<li[^>]*>/gi, "• ")
-    .replace(/<t[dh][^>]*>/gi, " ")
-    .replace(/<[^>]+>/g, "");
+    .replace(/<t[dh][^>]*>/gi, " ");
+
+  do {
+    previous = textWithBreaks;
+    textWithBreaks = textWithBreaks.replace(/<[^>]+>/g, "");
+  } while (textWithBreaks !== previous);
+
+  textWithBreaks = textWithBreaks.replace(/[<>]/g, "");
 
   const decoded = decodeHtmlEntities(textWithBreaks);
   return cleanJiraWikiMarkupText(decoded, userMap);
