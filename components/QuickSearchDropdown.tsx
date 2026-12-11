@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
+import Link from "next/link";
 import { JsmSpace, RequestTypeWithGroup, KnowledgeBaseArticle } from "@/types/jsm";
 import {
   Laptop,
@@ -355,31 +356,48 @@ export const QuickSearchDropdown: React.FC<QuickSearchDropdownProps> = ({
               <FileText className="size-3.5" />
               Help Articles
             </div>
-            {kbResults.map((article) => (
-              <a
-                key={String(article.id || article.portalUrl || article.title)}
-                href={article.portalUrl || article.content?.iframeSrc || "#"}
-                className="w-full p-3.5 sm:p-4 flex items-start gap-3.5 text-left transition-colors hover:bg-muted/30 cursor-pointer block border-b border-slate-100 last:border-0"
-              >
-                <div className="size-10 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 flex items-center justify-center shrink-0 mt-0.5">
-                  <FileText className="size-5" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <span className="font-semibold text-foreground text-sm sm:text-base leading-snug line-clamp-1">
-                    {article.title}
-                  </span>
-                  {article.excerpt && (
-                    <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed mt-1">
-                      {article.excerpt.replace(/<[^>]+>/g, '')}
-                    </p>
-                  )}
-                </div>
-                <div className="shrink-0 flex items-center self-center text-primary font-medium text-xs gap-1 pl-2">
-                  <span className="hidden sm:inline">Read</span>
-                  <ArrowRight className="size-4" />
-                </div>
-              </a>
-            ))}
+            {kbResults.map((article) => {
+              const href = article.portalUrl || article.content?.iframeSrc || "#";
+              const itemKey = String(article.id || article.portalUrl || article.title);
+              const itemClass =
+                "w-full p-3.5 sm:p-4 flex items-start gap-3.5 text-left transition-colors hover:bg-muted/30 cursor-pointer block border-b border-slate-100 last:border-0";
+              const inner = (
+                <>
+                  <div className="size-10 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 flex items-center justify-center shrink-0 mt-0.5">
+                    <FileText className="size-5" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <span className="font-semibold text-foreground text-sm sm:text-base leading-snug line-clamp-1">
+                      {article.title}
+                    </span>
+                    {article.excerpt && (
+                      <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed mt-1">
+                        {article.excerpt.replace(/<[^>]+>/g, '')}
+                      </p>
+                    )}
+                  </div>
+                  <div className="shrink-0 flex items-center self-center text-primary font-medium text-xs gap-1 pl-2">
+                    <span className="hidden sm:inline">Read</span>
+                    <ArrowRight className="size-4" />
+                  </div>
+                </>
+              );
+
+              return href.startsWith("/") ? (
+                <Link
+                  key={itemKey}
+                  href={href}
+                  onClick={onClose}
+                  className={itemClass}
+                >
+                  {inner}
+                </Link>
+              ) : (
+                <a key={itemKey} href={href} className={itemClass}>
+                  {inner}
+                </a>
+              );
+            })}
           </div>
         )}
 

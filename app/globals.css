@@ -156,6 +156,15 @@ body {
   word-break: break-word;
 }
 
+.kb-article-content > :first-child {
+  margin-top: 0;
+}
+
+/* Optimal reading line length (~78-80ch) on wide monitors while letting tables, code, and diagrams span full width */
+.kb-article-content > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+  max-width: 80ch;
+}
+
 :is(.dark .kb-article-content) {
   color: var(--color-slate-300, #cbd5e1);
 }
@@ -170,6 +179,68 @@ body {
   font-weight: 700;
   letter-spacing: -0.025em;
   scroll-margin-top: 10rem;
+}
+
+/* Section Heading Permalink (#) Button */
+.kb-article-content .kb-heading-anchor {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-left: 0.45rem;
+  border-radius: 0.4rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  vertical-align: middle;
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.kb-article-content :is(h1, h2, h3, h4):hover .kb-heading-anchor,
+.kb-article-content .kb-heading-anchor:focus-visible {
+  opacity: 1;
+}
+
+.kb-article-content .kb-heading-anchor:hover {
+  color: #2563eb;
+  background-color: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.kb-article-content .kb-heading-anchor[data-copied="true"] {
+  opacity: 1;
+  color: #059669;
+  background-color: #ecfdf5;
+  border-color: #a7f3d0;
+}
+
+.kb-article-content .kb-heading-anchor .kb-icon-check {
+  display: none;
+}
+.kb-article-content .kb-heading-anchor[data-copied="true"] .kb-icon-link {
+  display: none;
+}
+.kb-article-content .kb-heading-anchor[data-copied="true"] .kb-icon-check {
+  display: block;
+}
+
+:is(.dark .kb-article-content) .kb-heading-anchor:hover {
+  color: #60a5fa;
+  background-color: rgba(37, 99, 235, 0.15);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+:is(.dark .kb-article-content) .kb-heading-anchor[data-copied="true"] {
+  color: #34d399;
+  background-color: rgba(16, 185, 129, 0.15);
+  border-color: rgba(16, 185, 129, 0.35);
 }
 
 :is(.dark .kb-article-content) :is(h1, h2, h3, h4, h5, h6) {
@@ -510,6 +581,72 @@ body {
   border-color: rgba(255, 255, 255, 0.1);
 }
 
+/*Standalone Code Block Wrapper & One-Click Copy Button */
+.kb-article-content .kb-code-wrapper {
+  position: relative;
+  margin: 1.75rem 0;
+}
+
+.kb-article-content .kb-code-wrapper > pre {
+  margin: 0 !important;
+  padding-right: 5rem;
+}
+
+.kb-article-content .kb-copy-code-btn {
+  position: absolute;
+  top: 0.625rem;
+  right: 0.625rem;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.625rem;
+  border-radius: 0.5rem;
+  border: 1px solid rgba(71, 85, 105, 0.75);
+  background-color: rgba(17, 24, 39, 0.88);
+  color: #cbd5e1;
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  line-height: 1.2;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.kb-article-content :is(.codeHeader, .code-header) .kb-copy-code-btn {
+  position: static;
+  margin-left: auto;
+}
+
+.kb-article-content .kb-copy-code-btn:hover {
+  background-color: #1e293b;
+  color: #ffffff;
+  border-color: #64748b;
+}
+
+.kb-article-content .kb-copy-code-btn[data-copied="true"] {
+  background-color: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.kb-article-content .kb-copy-code-btn .kb-icon-check {
+  display: none;
+}
+.kb-article-content .kb-copy-code-btn[data-copied="true"] .kb-icon-copy {
+  display: none;
+}
+.kb-article-content .kb-copy-code-btn[data-copied="true"] .kb-icon-check {
+  display: block;
+}
+
 /* Custom Scrollbar for Code Blocks */
 .kb-article-content pre::-webkit-scrollbar,
 .kb-article-content .codeContent::-webkit-scrollbar,
@@ -535,54 +672,370 @@ body {
 }
 
 /* =========================================================================
-   Confluence Information Macros / Alert Panels
+   Confluence Information Macros, Cloud Fabric Panels & Generic Panels
    ========================================================================= */
-.kb-article-content .confluence-information-macro {
+.kb-article-content .confluence-information-macro,
+.kb-article-content [data-panel-type] {
   margin: 1.75rem 0;
-  padding: 1.125rem 1.375rem;
+  padding: 1.05rem 1.25rem;
   border-radius: 0.875rem;
   border: 1px solid #cbd5e1;
+  border-left-width: 4px;
   background-color: #f8fafc;
   position: relative;
 }
 
-.kb-article-content .confluence-information-macro-information {
-  background-color: #eff6ff;
-  border-color: #bfdbfe;
-  color: #1e40af;
+.kb-article-content :is(.confluence-information-macro, [data-panel-type]) .aui-icon {
+  display: none;
 }
 
-.kb-article-content .confluence-information-macro-tip {
-  background-color: #f0fdf4;
-  border-color: #bbf7d0;
-  color: #166534;
+.kb-article-content
+  :is(.confluence-information-macro, [data-panel-type], .confluence-information-macro-body, .ak-editor-panel__content)
+  > :last-child {
+  margin-bottom: 0;
+}
+
+.kb-article-content .confluence-information-macro-title {
+  font-weight: 700;
+  margin-bottom: 0.375rem;
+  font-size: 0.9375rem;
+}
+
+.kb-article-content .confluence-information-macro-information,
+.kb-article-content [data-panel-type="info"] {
+  background-color: #eff6ff !important;
+  border-color: #bfdbfe !important;
+  border-left-color: #2563eb !important;
+  color: #1e3a8a;
+}
+
+.kb-article-content .confluence-information-macro-tip,
+.kb-article-content [data-panel-type="tip"],
+.kb-article-content [data-panel-type="success"] {
+  background-color: #f0fdf4 !important;
+  border-color: #bbf7d0 !important;
+  border-left-color: #16a34a !important;
+  color: #14532d;
 }
 
 .kb-article-content .confluence-information-macro-warning,
-.kb-article-content .confluence-information-macro-note {
-  background-color: #fffbeb;
-  border-color: #fde68a;
-  color: #92400e;
+.kb-article-content .confluence-information-macro-note,
+.kb-article-content [data-panel-type="warning"],
+.kb-article-content [data-panel-type="note"] {
+  background-color: #fffbeb !important;
+  border-color: #fde68a !important;
+  border-left-color: #d97706 !important;
+  color: #78350f;
 }
 
-:is(.dark .kb-article-content) .confluence-information-macro-information {
-  background-color: rgba(30, 64, 175, 0.15);
-  border-color: rgba(59, 130, 246, 0.3);
-  color: #93c5fd;
+.kb-article-content .confluence-information-macro-error,
+.kb-article-content [data-panel-type="error"] {
+  background-color: #fef2f2 !important;
+  border-color: #fecdd3 !important;
+  border-left-color: #e11d48 !important;
+  color: #881337;
 }
-:is(.dark .kb-article-content) .confluence-information-macro-tip {
-  background-color: rgba(22, 101, 52, 0.15);
-  border-color: rgba(34, 197, 94, 0.3);
-  color: #86efac;
+
+/* Generic Confluence .panel (excluding .code.panel) */
+.kb-article-content .panel:not(.code) {
+  margin: 1.75rem 0;
+  border-radius: 0.875rem;
+  border: 1px solid #e2e8f0 !important;
+  background-color: #f8fafc !important;
+  overflow: hidden;
+}
+
+.kb-article-content .panel:not(.code) .panelHeader {
+  padding: 0.75rem 1.125rem;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: #0f172a !important;
+  background-color: #f1f5f9 !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+}
+
+.kb-article-content .panel:not(.code) .panelContent {
+  padding: 1rem 1.25rem;
+  background-color: transparent !important;
+  color: #334155;
+}
+
+.kb-article-content .panel:not(.code) .panelContent > :last-child {
+  margin-bottom: 0;
+}
+
+:is(.dark .kb-article-content) :is(.confluence-information-macro-information, [data-panel-type="info"]) {
+  background-color: rgba(30, 64, 175, 0.15) !important;
+  border-color: rgba(59, 130, 246, 0.3) !important;
+  border-left-color: #3b82f6 !important;
+  color: #bfdbfe;
+}
+:is(.dark .kb-article-content)
+  :is(.confluence-information-macro-tip, [data-panel-type="tip"], [data-panel-type="success"]) {
+  background-color: rgba(22, 101, 52, 0.15) !important;
+  border-color: rgba(34, 197, 94, 0.3) !important;
+  border-left-color: #22c55e !important;
+  color: #bbf7d0;
 }
 :is(.dark .kb-article-content)
   :is(
     .confluence-information-macro-warning,
-    .confluence-information-macro-note
+    .confluence-information-macro-note,
+    [data-panel-type="warning"],
+    [data-panel-type="note"]
   ) {
-  background-color: rgba(146, 64, 14, 0.15);
-  border-color: rgba(234, 179, 8, 0.3);
-  color: #fde047;
+  background-color: rgba(146, 64, 14, 0.15) !important;
+  border-color: rgba(234, 179, 8, 0.3) !important;
+  border-left-color: #eab308 !important;
+  color: #fef08a;
+}
+:is(.dark .kb-article-content) :is(.confluence-information-macro-error, [data-panel-type="error"]) {
+  background-color: rgba(159, 18, 57, 0.18) !important;
+  border-color: rgba(244, 63, 94, 0.35) !important;
+  border-left-color: #f43f5e !important;
+  color: #fecdd3;
+}
+:is(.dark .kb-article-content) .panel:not(.code) {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  background-color: #0f172a !important;
+}
+:is(.dark .kb-article-content) .panel:not(.code) .panelHeader {
+  background-color: #1e293b !important;
+  color: #f8fafc !important;
+  border-bottom-color: rgba(255, 255, 255, 0.1) !important;
+}
+:is(.dark .kb-article-content) .panel:not(.code) .panelContent {
+  color: #cbd5e1;
+}
+
+/* =========================================================================
+   Confluence Expand / Collapsible Accordions, Status Lozenges & Task Lists
+   ========================================================================= */
+.kb-article-content .expand-container,
+.kb-article-content details {
+  margin: 1.5rem 0;
+  border-radius: 0.875rem;
+  border: 1px solid #e2e8f0;
+  background-color: #ffffff;
+  overflow: hidden;
+  box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.03);
+}
+
+.kb-article-content .expand-control,
+.kb-article-content details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.875rem 1.125rem;
+  background-color: #f8fafc;
+  color: #0f172a;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.kb-article-content details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.kb-article-content .expand-control:hover,
+.kb-article-content details > summary:hover {
+  background-color: #f1f5f9;
+  color: #2563eb;
+}
+
+.kb-article-content .expand-control:focus-visible,
+.kb-article-content details > summary:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: -2px;
+}
+
+.kb-article-content .expand-control-icon {
+  display: none;
+}
+
+.kb-article-content .expand-control .kb-expand-chevron {
+  width: 1.125rem;
+  height: 1.125rem;
+  color: #64748b;
+  flex-shrink: 0;
+  transition: transform 0.2s ease, color 0.15s ease;
+}
+
+.kb-article-content .expand-container[data-expanded="true"] .expand-control .kb-expand-chevron {
+  transform: rotate(180deg);
+  color: #2563eb;
+}
+
+.kb-article-content .expand-container[data-expanded="false"] > .expand-content,
+.kb-article-content .expand-content.expand-hidden {
+  display: none;
+}
+
+.kb-article-content .expand-container[data-expanded="true"] > .expand-content {
+  display: block;
+  padding: 1.125rem 1.25rem;
+  border-top: 1px solid #e2e8f0;
+  background-color: #ffffff;
+}
+
+.kb-article-content .expand-content > :last-child {
+  margin-bottom: 0;
+}
+
+:is(.dark .kb-article-content) :is(.expand-container, details) {
+  border-color: rgba(255, 255, 255, 0.1);
+  background-color: #0f172a;
+}
+:is(.dark .kb-article-content) :is(.expand-control, details > summary) {
+  background-color: #111827;
+  color: #f1f5f9;
+}
+:is(.dark .kb-article-content) :is(.expand-control:hover, details > summary:hover) {
+  background-color: #1e293b;
+  color: #60a5fa;
+}
+:is(.dark .kb-article-content) .expand-container[data-expanded="true"] > .expand-content {
+  border-top-color: rgba(255, 255, 255, 0.1);
+  background-color: #0b0f19;
+}
+
+/* Confluence Status Lozenges */
+.kb-article-content .status-macro,
+.kb-article-content .aui-lozenge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.55rem;
+  margin: 0 0.15rem;
+  border-radius: 9999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.4;
+  vertical-align: middle;
+  background-color: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  white-space: nowrap;
+}
+
+.kb-article-content .aui-lozenge-success,
+.kb-article-content .status-macro[data-color="green" i] {
+  background-color: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.kb-article-content .aui-lozenge-current,
+.kb-article-content .status-macro[data-color="yellow" i] {
+  background-color: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+.kb-article-content .aui-lozenge-error,
+.kb-article-content .status-macro[data-color="red" i] {
+  background-color: #fef2f2;
+  color: #be123c;
+  border-color: #fecdd3;
+}
+
+.kb-article-content .aui-lozenge-complete,
+.kb-article-content .status-macro[data-color="blue" i] {
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.kb-article-content .aui-lozenge-moved,
+.kb-article-content .status-macro[data-color="purple" i] {
+  background-color: #faf5ff;
+  color: #7e22ce;
+  border-color: #e9d5ff;
+}
+
+:is(.dark .kb-article-content) :is(.status-macro, .aui-lozenge) {
+  background-color: #1e293b;
+  color: #cbd5e1;
+  border-color: #334155;
+}
+:is(.dark .kb-article-content) :is(.aui-lozenge-success, .status-macro[data-color="green" i]) {
+  background-color: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+:is(.dark .kb-article-content) :is(.aui-lozenge-current, .status-macro[data-color="yellow" i]) {
+  background-color: rgba(245, 158, 11, 0.15);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+:is(.dark .kb-article-content) :is(.aui-lozenge-error, .status-macro[data-color="red" i]) {
+  background-color: rgba(244, 63, 94, 0.15);
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.35);
+}
+:is(.dark .kb-article-content) :is(.aui-lozenge-complete, .status-macro[data-color="blue" i]) {
+  background-color: rgba(59, 130, 246, 0.15);
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.35);
+}
+:is(.dark .kb-article-content) :is(.aui-lozenge-moved, .status-macro[data-color="purple" i]) {
+  background-color: rgba(168, 85, 247, 0.15);
+  color: #d8b4fe;
+  border-color: rgba(168, 85, 247, 0.35);
+}
+
+/* Confluence Action Items / Checklists */
+.kb-article-content ul.inline-task-list,
+.kb-article-content ul[data-inline-tasks-content-id] {
+  list-style: none;
+  padding-left: 0.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.kb-article-content ul.inline-task-list > li,
+.kb-article-content li[data-inline-task-id] {
+  list-style: none;
+  position: relative;
+  padding-left: 1.875rem;
+  margin-bottom: 0.625rem;
+}
+
+.kb-article-content :is(ul.inline-task-list > li, li[data-inline-task-id])::before {
+  content: "";
+  position: absolute;
+  left: 0.125rem;
+  top: 0.35rem;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 0.325rem;
+  border: 1.5px solid #94a3b8;
+  background-color: #ffffff;
+}
+
+.kb-article-content
+  :is(
+    ul.inline-task-list > li.checked,
+    li[data-inline-task-id].checked,
+    li[data-task-state="COMPLETE" i]
+  )::before {
+  border-color: #2563eb;
+  background-color: #2563eb;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.5 8.5L6.5 11.5L12.5 4.5' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-size: 0.85rem 0.85rem;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+:is(.dark .kb-article-content) :is(ul.inline-task-list > li, li[data-inline-task-id])::before {
+  background-color: #0f172a;
+  border-color: #475569;
 }
 
 /* =========================================================================

@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import {
   ArrowRight,
   FileText,
@@ -553,35 +554,39 @@ export const CatalogBrowser: React.FC<CatalogBrowserProps> = ({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-                {kbResults.map((article) => (
-                  <Card
-                    key={article.title}
-                    render={
-                      <a
-                        href={
-                          article.portalUrl ||
-                          article.content?.iframeSrc ||
-                          "#"
-                        }
-                      />
-                    }
-                    className="group bg-white hover:bg-slate-50/80 rounded-2xl border border-slate-200/80 hover:border-indigo-400 p-5 transition-all shadow-xs hover:shadow-md cursor-pointer h-full flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <h4 className="font-bold text-slate-900 group-hover:text-blue-600 transition-colors line-clamp-2 text-sm sm:text-base">
-                          {article.title}
-                        </h4>
-                        <ArrowRight className="size-4 text-slate-400 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all shrink-0 mt-0.5" />
-                      </div>
-                      {article.excerpt && (
-                        <p className="text-xs sm:text-sm text-slate-500 mt-2 line-clamp-2 leading-relaxed">
-                          {article.excerpt.replace(/<[^>]+>/g, "")}
-                        </p>
+                {kbResults.map((article) => {
+                  const href =
+                    article.portalUrl || article.content?.iframeSrc || "#";
+                  return (
+                    <Card
+                      key={String(
+                        article.id || article.portalUrl || article.title
                       )}
-                    </div>
-                  </Card>
-                ))}
+                      render={
+                        href.startsWith("/") ? (
+                          <Link href={href} />
+                        ) : (
+                          <a href={href} />
+                        )
+                      }
+                      className="group bg-white hover:bg-slate-50/80 rounded-2xl border border-slate-200/80 hover:border-indigo-400 p-5 transition-all shadow-xs hover:shadow-md cursor-pointer h-full flex flex-col justify-between"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <h4 className="font-bold text-slate-900 group-hover:text-blue-600 transition-colors line-clamp-2 text-sm sm:text-base">
+                            {article.title}
+                          </h4>
+                          <ArrowRight className="size-4 text-slate-400 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all shrink-0 mt-0.5" />
+                        </div>
+                        {article.excerpt && (
+                          <p className="text-xs sm:text-sm text-slate-500 mt-2 line-clamp-2 leading-relaxed">
+                            {article.excerpt.replace(/<[^>]+>/g, "")}
+                          </p>
+                        )}
+                      </div>
+                    </Card>
+                  );
+                })}
               </div>
             </div>
           )}

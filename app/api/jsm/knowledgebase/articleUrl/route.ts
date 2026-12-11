@@ -229,10 +229,107 @@ function rewriteSrcsetValue(
   return rewritten.join(", ");
 }
 
+function extractInternalConfluencePageLink(
+  rawHref: string,
+  attrs: ParsedHtmlAttr[],
+  cleanBaseUrl: string
+): { pageId: string; hash: string } | null {
+  const decoded = decodeHtmlEntities(rawHref).trim();
+  if (
+    !decoded ||
+    /^(?:data|blob|javascript|mailto|tel):/i.test(decoded) ||
+    decoded.startsWith("#") ||
+    decoded.startsWith("/article/") ||
+    decoded.startsWith("/api/")
+  ) {
+    return null;
+  }
+
+  const hashIdx = decoded.indexOf("#");
+  const hash = hashIdx !== -1 ? decoded.slice(hashIdx + 1).trim() : "";
+  const withoutHash = hashIdx !== -1 ? decoded.slice(0, hashIdx).trim() : decoded;
+
+  if (!withoutHash) return null;
+
+  const linkedResourceType = attrs
+    .find((a) => a.nameLower === "data-linked-resource-type")
+    ?.value?.trim()
+    .toLowerCase();
+  const linkedResourceId = attrs
+    .find((a) => a.nameLower === "data-linked-resource-id")
+    ?.value?.trim();
+
+  // Never treat attachments or downloads as article page links
+  if (
+    linkedResourceType === "attachment" ||
+    /(?:\/wiki)?\/download\/(?:attachments|thumbnails)\//i.test(withoutHash)
+  ) {
+    return null;
+  }
+
+  let baseHost: string;
+  try {
+    baseHost = new URL(cleanBaseUrl).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+
+  const resolvedHref = resolveConfluenceUrl(withoutHash, cleanBaseUrl);
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(resolvedHref);
+  } catch {
+    const isRelative = withoutHash.startsWith("/");
+    if (!isRelative) return null;
+  }
+
+  if (parsed && parsed.hostname.toLowerCase() !== baseHost) {
+    return null;
+  }
+
+  // 1. Confluence native data-linked-resource-type="page" metadata
+  if (
+    (linkedResourceType === "page" || linkedResourceType === "blogpost") &&
+    linkedResourceId &&
+    /^\d+$/.test(linkedResourceId)
+  ) {
+    return { pageId: linkedResourceId, hash };
+  }
+
+  if (!parsed) return null;
+
+  // 2. Standard Confluence Cloud page URL: /wiki/spaces/{KEY}/pages/{pageId}/...
+  const spacesPageMatch = parsed.pathname.match(
+    /(?:^|\/wiki)\/spaces\/[^/]+\/pages\/(\d+)(?:\/|$)/i
+  );
+  if (spacesPageMatch?.[1]) {
+    return { pageId: spacesPageMatch[1], hash };
+  }
+
+  // 3. Legacy Confluence viewpage.action?pageId={pageId}
+  if (/(?:^|\/wiki)\/pages\/viewpage\.action$/i.test(parsed.pathname)) {
+    const queryPageId = parsed.searchParams.get("pageId")?.trim();
+    if (queryPageId && /^\d+$/.test(queryPageId)) {
+      return { pageId: queryPageId, hash };
+    }
+  }
+
+  // 4. JSM Customer Portal KB URL: /servicedesk/customer/portal/{deskId}/article/{pageId}
+  const portalArticleMatch = parsed.pathname.match(
+    /\/servicedesk\/customer\/(?:portal\/\d+\/article|kb\/view)\/(\d+)(?:\/|$)/i
+  );
+  if (portalArticleMatch?.[1]) {
+    return { pageId: portalArticleMatch[1], hash };
+  }
+
+  return null;
+}
+
 function rewriteConfluenceArticleHtml(
   rawHtml: string,
   cleanBaseUrl: string,
-  articleId: string
+  articleId: string,
+  serviceDeskId?: string | null
 ): string {
   let html = rawHtml;
 
@@ -398,41 +495,96 @@ function rewriteConfluenceArticleHtml(
     return fullMatch;
   });
 
-  // 3. Rewrite Confluence attachment / thumbnail anchor links so clicking them doesn't 404
+  // 3. Rewrite Confluence attachment links, internal cross-linked KB articles, and external links
+  const cleanDeskId = serviceDeskId?.trim() || "";
   html = html.replace(/<a\b([^>]*)>/gi, (fullMatch: string, rawInner: string) => {
     const { attrs, selfClosing } = parseHtmlTagAttributes(rawInner);
     const hrefAttr = attrs.find((a) => a.nameLower === "href");
     if (!hrefAttr?.value) return fullMatch;
 
-    if (!/(?:\/wiki)?\/download\/(?:attachments|thumbnails)\//i.test(hrefAttr.value)) {
-      return fullMatch;
+    const setAttr = (name: string, value: string) => {
+      const lower = name.toLowerCase();
+      const existing = attrs.find((a) => a.nameLower === lower);
+      if (existing) {
+        existing.value = value;
+        existing.hasValue = true;
+      } else {
+        attrs.push({ name, nameLower: lower, value, hasValue: true });
+      }
+    };
+
+    const removeAttr = (nameLower: string) => {
+      const idx = attrs.findIndex((a) => a.nameLower === nameLower);
+      if (idx !== -1) attrs.splice(idx, 1);
+    };
+
+    // 3a. Confluence attachment / thumbnail links -> internal image/attachment proxy
+    if (/(?:\/wiki)?\/download\/(?:attachments|thumbnails)\//i.test(hrefAttr.value)) {
+      const resolvedHref = resolveConfluenceUrl(hrefAttr.value, cleanBaseUrl);
+      if (!isProxyableAtlassianUrl(resolvedHref, cleanBaseUrl)) {
+        return fullMatch;
+      }
+
+      const linkedResourceId = attrs.find(
+        (a) => a.nameLower === "data-linked-resource-id"
+      )?.value;
+      const containerFromUrl = resolvedHref.match(
+        /\/download\/(?:attachments|thumbnails)\/(\d+)\//i
+      )?.[1];
+      const containerId =
+        attrs.find((a) => a.nameLower === "data-linked-resource-container-id")?.value ||
+        containerFromUrl;
+
+      // For anchor clicks/downloads, always point to the full attachment rather than a thumbnail
+      hrefAttr.value = buildProxyImageUrl(resolvedHref, {
+        cleanBaseUrl,
+        forceFull: true,
+        attId: linkedResourceId,
+        pageId: containerId,
+        isImage: true,
+      });
+
+      return serializeHtmlTag("a", attrs, selfClosing);
     }
 
-    const resolvedHref = resolveConfluenceUrl(hrefAttr.value, cleanBaseUrl);
-    if (!isProxyableAtlassianUrl(resolvedHref, cleanBaseUrl)) {
-      return fullMatch;
+    // 3b. Cross-linked internal Confluence / JSM KB articles -> in-portal /article/{pageId} route
+    const internalArticle = extractInternalConfluencePageLink(
+      hrefAttr.value,
+      attrs,
+      cleanBaseUrl
+    );
+    if (internalArticle) {
+      if (internalArticle.pageId === articleId && internalArticle.hash) {
+        hrefAttr.value = `#${internalArticle.hash}`;
+      } else {
+        const deskQuery = cleanDeskId
+          ? `?serviceDeskId=${encodeURIComponent(cleanDeskId)}`
+          : "";
+        const hashSuffix = internalArticle.hash ? `#${internalArticle.hash}` : "";
+        hrefAttr.value = `/article/${encodeURIComponent(
+          internalArticle.pageId
+        )}${deskQuery}${hashSuffix}`;
+        setAttr("data-portal-article-id", internalArticle.pageId);
+      }
+
+      // Keep navigation inside the portal instead of popping a separate tab unless user Cmd/Ctrl-clicks
+      const targetVal = attrs.find((a) => a.nameLower === "target")?.value?.toLowerCase();
+      if (targetVal === "_blank") {
+        removeAttr("target");
+      }
+
+      return serializeHtmlTag("a", attrs, selfClosing);
     }
 
-    const linkedResourceId = attrs.find(
-      (a) => a.nameLower === "data-linked-resource-id"
-    )?.value;
-    const containerFromUrl = resolvedHref.match(
-      /\/download\/(?:attachments|thumbnails)\/(\d+)\//i
-    )?.[1];
-    const containerId =
-      attrs.find((a) => a.nameLower === "data-linked-resource-container-id")?.value ||
-      containerFromUrl;
+    // 3c. External HTTP(S) links -> ensure safe new-tab behavior
+    const trimmedHref = decodeHtmlEntities(hrefAttr.value).trim();
+    if (/^https?:\/\//i.test(trimmedHref)) {
+      setAttr("target", "_blank");
+      setAttr("rel", "noopener noreferrer");
+      return serializeHtmlTag("a", attrs, selfClosing);
+    }
 
-    // For anchor clicks/downloads, always point to the full attachment rather than a thumbnail
-    hrefAttr.value = buildProxyImageUrl(resolvedHref, {
-      cleanBaseUrl,
-      forceFull: true,
-      attId: linkedResourceId,
-      pageId: containerId,
-      isImage: true,
-    });
-
-    return serializeHtmlTag("a", attrs, selfClosing);
+    return fullMatch;
   });
 
   return html;
@@ -590,8 +742,13 @@ export async function GET(request: NextRequest) {
     let htmlContent = data.body?.view?.value || "<p>No content available.</p>";
     const title = data.title || "Knowledge Base Article";
 
-    // --- REWRITE IMAGE & ATTACHMENT URLS FOR INTERNAL IMAGE PROXY ---
-    htmlContent = rewriteConfluenceArticleHtml(htmlContent, cleanBaseUrl, String(articleId));
+    // --- REWRITE IMAGE, ATTACHMENT & CROSS-ARTICLE URLS FOR INTERNAL PORTAL ---
+    htmlContent = rewriteConfluenceArticleHtml(
+      htmlContent,
+      cleanBaseUrl,
+      String(articleId),
+      serviceDeskId
+    );
 
     // Scan Confluence labels for an rt-{id} tag (e.g. 'rt-45')
     let mappedRequestTypeId = null;
