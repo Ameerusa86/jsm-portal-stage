@@ -285,6 +285,9 @@ if (!isMicrosoftConfigured) {
   );
 }
 
+const msOAuthScopes =
+  cleanEnvValue(process.env.MICROSOFT_OAUTH_SCOPES) || "openid User.Read";
+
 // Request ONLY User Identity ("read:me offline_access") by default so that
 // employees/customers WITHOUT a paid Jira, JSM Agent, or Confluence seat
 // never get blocked by Atlassian's "Access Denied" product license screen.
@@ -309,7 +312,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             issuer: msIssuer,
             authorization: {
               params: {
-                scope: "openid profile email User.Read",
+                scope: msOAuthScopes,
                 prompt: "select_account",
               },
             },
@@ -328,12 +331,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
               const pickEmail = (
                 ...candidates: Array<string | undefined | null>
               ): string | null => {
-                for (const c of candidates) {
-                  if (typeof c === "string" && c.includes("@")) {
-                    return c.trim().toLowerCase();
-                  }
-                }
-                return null;
+                const valid = candidates
+                  .filter(
+                    (c): c is string =>
+                      typeof c === "string" && c.includes("@"),
+                  )
+                  .map((c) => c.trim().toLowerCase());
+                return (
+                  valid.find((c) => isAllowedEmail(c)) || valid[0] || null
+                );
               };
 
               let email = pickEmail(
