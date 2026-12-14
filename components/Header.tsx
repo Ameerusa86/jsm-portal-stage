@@ -503,7 +503,7 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => signIn("atlassian")}
+                onClick={() => signIn()}
                 className="hidden sm:inline-flex items-center gap-2 h-9 rounded-xl border-slate-800 hover:border-slate-700 text-slate-400 hover:text-slate-200 text-xs sm:text-sm font-medium transition-all"
                 title="Log in to view your tickets"
               >
@@ -561,7 +561,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <div className="absolute right-0 mt-2.5 w-64 max-w-[calc(100vw-2rem)] bg-slate-900 border border-slate-700/90 rounded-2xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-150">
                     <div className="px-4 py-2.5 border-b border-slate-800">
                       <p className="text-xs font-bold text-white truncate">
-                        {session.user?.name || "Atlassian User"}
+                        {session.user?.name || "Portal User"}
                       </p>
                       <p className="text-[11px] text-slate-400 truncate mt-0.5">
                         {session.user?.email}
@@ -621,7 +621,7 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 variant="default"
                 size="sm"
-                onClick={() => signIn("atlassian")}
+                onClick={() => signIn()}
                 className="gap-2 px-3.5 sm:px-4 h-10 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-semibold shadow-md shadow-blue-600/25 active:scale-95 cursor-pointer"
               >
                 <LogIn className="size-4" />

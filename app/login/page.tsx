@@ -29,8 +29,9 @@ function LoginContent() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [isMicrosoftLoading, setIsMicrosoftLoading] = useState(false);
+  // Enabled by default; set NEXT_PUBLIC_ENABLE_MICROSOFT_SSO="false" to hide
   const showMicrosoftSso =
-    process.env.NEXT_PUBLIC_ENABLE_MICROSOFT_SSO === "true";
+    process.env.NEXT_PUBLIC_ENABLE_MICROSOFT_SSO !== "false";
 
   // If already authenticated, redirect to callbackUrl or home
   useEffect(() => {
@@ -63,12 +64,14 @@ function LoginContent() {
   const getErrorMessage = (error: string | null) => {
     if (!error) return null;
     switch (error) {
+      case "Configuration":
+        return "SSO provider configuration is incomplete on the server. Ensure AUTH_MICROSOFT_ENTRA_ID_ID, AUTH_MICROSOFT_ENTRA_ID_SECRET, and AUTH_MICROSOFT_ENTRA_ID_ISSUER (using your Tenant ID GUID without a trailing slash) are set in .env.local.";
       case "OAuthSignin":
       case "OAuthCallback":
-        return "Failed to establish a secure connection with Atlassian. Please try again.";
+        return "Failed to establish a secure connection with Microsoft 365 or Atlassian. Verify your Redirect URI and tenant issuer settings, then try again.";
       case "OAuthCreateAccount":
       case "Callback":
-        return "An error occurred during Atlassian authorization. Please try again.";
+        return "An error occurred during identity provider authorization. Please try again.";
       case "AccessDenied":
         return "Access denied. Only @emsmc.com email accounts are authorized to sign in to this portal.";
       case "SessionRequired":
@@ -153,7 +156,7 @@ function LoginContent() {
 
               {/* Sign In Buttons */}
               <div className="space-y-3.5">
-                {/* Microsoft 365 / Entra ID SSO Button (Hidden unless NEXT_PUBLIC_ENABLE_MICROSOFT_SSO=true) */}
+                {/* Microsoft 365 / Entra ID SSO Button (Enabled by default unless NEXT_PUBLIC_ENABLE_MICROSOFT_SSO=false) */}
                 {showMicrosoftSso && (
                   <>
                     <Button

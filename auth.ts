@@ -165,33 +165,125 @@ const authSecret =
   process.env.NEXTAUTH_SECRET ||
   "development-secret-for-production-portal";
 
-const clientId =
-  process.env.AUTH_ATLASSIAN_ID || process.env.ATLASSIAN_CLIENT_ID || "";
-const clientSecret =
-  process.env.AUTH_ATLASSIAN_SECRET ||
-  process.env.ATLASSIAN_CLIENT_SECRET ||
-  "";
+function cleanEnvValue(value?: string): string {
+  if (!value) return "";
+  const trimmed = value.trim().replace(/^["']|["']$/g, "").trim();
+  if (/^your[_-]/i.test(trimmed) || /^<.*>$/.test(trimmed)) {
+    return "";
+  }
+  return trimmed;
+}
 
-const msClientId =
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Normalizes the Microsoft Entra ID OIDC issuer URL so common Azure Portal / Auth.js doc
+ * copy-paste pitfalls (trailing slashes like `/v2.0/`, `/.well-known/openid-configuration`,
+ * missing `/v2.0`, or bare Tenant GUIDs) never break OIDC discovery validation.
+ */
+export function resolveMicrosoftIssuer(
+  rawIssuer?: string,
+  rawTenantId?: string,
+): string {
+  let candidate = cleanEnvValue(rawIssuer);
+  const tenantId = cleanEnvValue(rawTenantId);
+
+  if (candidate) {
+    // Allow pasting a bare Tenant GUID into AUTH_MICROSOFT_ENTRA_ID_ISSUER
+    if (UUID_REGEX.test(candidate)) {
+      return `https://login.microsoftonline.com/${candidate.toLowerCase()}/v2.0`;
+    }
+
+    // Strip accidental /.well-known/openid-configuration suffix and trailing slashes
+    candidate = candidate
+      .replace(/\/\.well-known\/openid-configuration\/?$/i, "")
+      .replace(/\/+$/, "");
+
+    // Convert legacy v1 sts.windows.net/<tenant> or missing /v2.0 to v2.0 endpoint
+    const stsMatch = candidate.match(
+      /^https:\/\/sts\.windows\.net\/([^/]+)$/i,
+    );
+    if (stsMatch?.[1]) {
+      candidate = `https://login.microsoftonline.com/${stsMatch[1]}/v2.0`;
+    }
+
+    const msHostMatch = candidate.match(
+      /^https:\/\/login\.microsoftonline\.com\/([^/]+)(?:\/v2\.0)?$/i,
+    );
+    if (msHostMatch?.[1]) {
+      const segment = msHostMatch[1];
+      if (
+        !UUID_REGEX.test(segment) &&
+        segment !== "organizations" &&
+        segment !== "common" &&
+        segment !== "consumers"
+      ) {
+        console.warn(
+          `⚠️ [Microsoft Entra ID] Issuer tenant segment "${segment}" is not a UUID GUID. Microsoft OIDC discovery returns the tenant GUID in its issuer claim, so use your Directory (tenant) ID GUID instead of "${segment}".`,
+        );
+      }
+      return `https://login.microsoftonline.com/${
+        UUID_REGEX.test(segment) ? segment.toLowerCase() : segment
+      }/v2.0`;
+    }
+
+    return candidate;
+  }
+
+  if (tenantId) {
+    if (
+      !UUID_REGEX.test(tenantId) &&
+      tenantId !== "organizations" &&
+      tenantId !== "common" &&
+      tenantId !== "consumers"
+    ) {
+      console.warn(
+        `⚠️ [Microsoft Entra ID] AUTH_MICROSOFT_ENTRA_ID_TENANT_ID ("${tenantId}") is not a UUID GUID. Use your Directory (tenant) ID GUID from Azure Portal -> Microsoft Entra ID -> Overview.`,
+      );
+    }
+    const normalizedTenant = UUID_REGEX.test(tenantId)
+      ? tenantId.toLowerCase()
+      : tenantId;
+    return `https://login.microsoftonline.com/${normalizedTenant}/v2.0`;
+  }
+
+  return "https://login.microsoftonline.com/organizations/v2.0";
+}
+
+const clientId = cleanEnvValue(
+  process.env.AUTH_ATLASSIAN_ID || process.env.ATLASSIAN_CLIENT_ID,
+);
+const clientSecret = cleanEnvValue(
+  process.env.AUTH_ATLASSIAN_SECRET || process.env.ATLASSIAN_CLIENT_SECRET,
+);
+
+const msClientId = cleanEnvValue(
   process.env.AUTH_MICROSOFT_ENTRA_ID_ID ||
-  process.env.AZURE_AD_CLIENT_ID ||
-  process.env.MICROSOFT_CLIENT_ID ||
-  "";
-const msClientSecret =
+    process.env.AZURE_AD_CLIENT_ID ||
+    process.env.MICROSOFT_CLIENT_ID,
+);
+const msClientSecret = cleanEnvValue(
   process.env.AUTH_MICROSOFT_ENTRA_ID_SECRET ||
-  process.env.AZURE_AD_CLIENT_SECRET ||
-  process.env.MICROSOFT_CLIENT_SECRET ||
-  "";
-const msTenantId =
+    process.env.AZURE_AD_CLIENT_SECRET ||
+    process.env.MICROSOFT_CLIENT_SECRET,
+);
+const msTenantId = cleanEnvValue(
   process.env.AUTH_MICROSOFT_ENTRA_ID_TENANT_ID ||
-  process.env.AZURE_AD_TENANT_ID ||
-  process.env.MICROSOFT_TENANT_ID ||
-  "";
-const msIssuer =
-  process.env.AUTH_MICROSOFT_ENTRA_ID_ISSUER ||
-  (msTenantId
-    ? `https://login.microsoftonline.com/${msTenantId}/v2.0`
-    : "https://login.microsoftonline.com/organizations/v2.0");
+    process.env.AZURE_AD_TENANT_ID ||
+    process.env.MICROSOFT_TENANT_ID,
+);
+const msIssuer = resolveMicrosoftIssuer(
+  process.env.AUTH_MICROSOFT_ENTRA_ID_ISSUER,
+  msTenantId,
+);
+const isMicrosoftConfigured = Boolean(msClientId && msClientSecret);
+
+if (!isMicrosoftConfigured) {
+  console.warn(
+    "⚠️ [Microsoft Entra ID] AUTH_MICROSOFT_ENTRA_ID_ID or AUTH_MICROSOFT_ENTRA_ID_SECRET is not set. Configure them in .env.local to enable Sign In with Microsoft 365.",
+  );
+}
 
 // Request ONLY User Identity ("read:me offline_access") by default so that
 // employees/customers WITHOUT a paid Jira, JSM Agent, or Confluence seat
@@ -206,13 +298,122 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,
   pages: {
     signIn: "/login",
+    error: "/login",
   },
   providers: [
-    MicrosoftEntraID({
-      clientId: msClientId,
-      clientSecret: msClientSecret,
-      issuer: msIssuer,
-    }),
+    ...(isMicrosoftConfigured
+      ? [
+          MicrosoftEntraID({
+            clientId: msClientId,
+            clientSecret: msClientSecret,
+            issuer: msIssuer,
+            authorization: {
+              params: {
+                scope: "openid profile email User.Read",
+                prompt: "select_account",
+              },
+            },
+            async profile(profile, tokens) {
+              const entraProfile = profile as {
+                sub: string;
+                oid?: string;
+                name?: string;
+                given_name?: string;
+                family_name?: string;
+                email?: string;
+                preferred_username?: string;
+                upn?: string;
+              };
+
+              const pickEmail = (
+                ...candidates: Array<string | undefined | null>
+              ): string | null => {
+                for (const c of candidates) {
+                  if (typeof c === "string" && c.includes("@")) {
+                    return c.trim().toLowerCase();
+                  }
+                }
+                return null;
+              };
+
+              let email = pickEmail(
+                entraProfile.email,
+                entraProfile.preferred_username,
+                entraProfile.upn,
+              );
+              let displayName =
+                entraProfile.name ||
+                [entraProfile.given_name, entraProfile.family_name]
+                  .filter(Boolean)
+                  .join(" ") ||
+                null;
+
+              // Fallback to Microsoft Graph /me if id_token omitted email or display name
+              if ((!email || !displayName) && tokens.access_token) {
+                try {
+                  const meRes = await fetch(
+                    "https://graph.microsoft.com/v1.0/me?$select=id,displayName,mail,userPrincipalName",
+                    {
+                      headers: {
+                        Authorization: `Bearer ${tokens.access_token}`,
+                        Accept: "application/json",
+                      },
+                    },
+                  );
+                  if (meRes.ok) {
+                    const me = (await meRes.json()) as {
+                      displayName?: string;
+                      mail?: string;
+                      userPrincipalName?: string;
+                    };
+                    email =
+                      email || pickEmail(me.mail, me.userPrincipalName);
+                    displayName = displayName || me.displayName || null;
+                  }
+                } catch {
+                  // Ignore Graph /me fallback errors; id_token claims are still checked
+                }
+              }
+
+              // Fetch compact 48x48 avatar from Graph, guarding against oversized payloads
+              // so encrypted JWT session cookies never exceed browser header limits (HTTP 431)
+              let image: string | null = null;
+              if (tokens.access_token && typeof Buffer !== "undefined") {
+                try {
+                  const photoRes = await fetch(
+                    "https://graph.microsoft.com/v1.0/me/photos/48x48/$value",
+                    {
+                      headers: {
+                        Authorization: `Bearer ${tokens.access_token}`,
+                      },
+                    },
+                  );
+                  if (photoRes.ok) {
+                    const pictureBuffer = await photoRes.arrayBuffer();
+                    if (
+                      pictureBuffer.byteLength > 0 &&
+                      pictureBuffer.byteLength <= 3072
+                    ) {
+                      const pictureBase64 =
+                        Buffer.from(pictureBuffer).toString("base64");
+                      image = `data:image/jpeg;base64,${pictureBase64}`;
+                    }
+                  }
+                } catch {
+                  // User may not have a profile photo in Exchange/Entra ID
+                }
+              }
+
+              return {
+                id: entraProfile.oid || entraProfile.sub,
+                name: displayName || email?.split("@")[0] || "Portal User",
+                email,
+                image,
+              };
+            },
+          }),
+        ]
+      : []),
     Atlassian({
       clientId,
       clientSecret,
@@ -282,14 +483,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             }
           | undefined;
 
-        const resolvedEmail =
+        const resolvedEmail = (
           user?.email ||
           oidcProfile?.email ||
           oidcProfile?.preferred_username ||
           oidcProfile?.upn ||
-          token.email;
+          token.email ||
+          ""
+        )
+          .trim()
+          .toLowerCase();
 
-        token.email = resolvedEmail;
+        token.email = resolvedEmail || token.email;
         token.name = user?.name || oidcProfile?.name || token.name;
         token.accountId =
           user?.id || account.providerAccountId || oidcProfile?.sub || token.sub;
