@@ -8,6 +8,7 @@ import React, {
   useRef,
   Suspense,
 } from "react";
+import { createPortal } from "react-dom";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
@@ -53,6 +54,10 @@ import {
 import { useJsmSpaces } from "@/hooks/useJsmSpaces";
 import { useKnowledgeBase } from "@/hooks/useKnowledgeBase";
 import { RequestTypeWithGroup } from "@/types/jsm";
+import {
+  ExcelSheetViewer,
+  type ExcelSheetViewerProps,
+} from "@/components/article/ExcelSheetViewer";
 
 interface ArticleData {
   title: string;
@@ -71,6 +76,33 @@ interface TocItem {
   level: number;
   indent: 0 | 1 | 2;
 }
+
+interface ExcelEmbedDescriptor {
+  slotId: string;
+  props: ExcelSheetViewerProps;
+}
+
+interface MountedExcelTarget {
+  slotId: string;
+  element: HTMLElement;
+  props: ExcelSheetViewerProps;
+}
+
+const MemoizedArticleHtml = React.memo(function MemoizedArticleHtml({
+  html,
+  containerRef,
+}: {
+  html: string;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  return (
+    <div
+      ref={containerRef}
+      className="kb-article-content overflow-x-auto text-slate-800 leading-relaxed text-base"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+});
 
 const NON_IMAGE_ATTACHMENT_EXT =
   /\.(?:pdf|docx?|xlsx?|pptx?|csv|zip|rar|7z|tar|gz|txt|rtf|msg|eml|mp4|mov|avi|mp3|wav)$/i;
@@ -191,15 +223,18 @@ function createCopyCodeButton(doc: Document): HTMLButtonElement {
 function processHtmlAndExtractToc(rawHtml: string): {
   processedHtml: string;
   toc: TocItem[];
+  excelEmbeds: ExcelEmbedDescriptor[];
 } {
-  if (!rawHtml) return { processedHtml: "", toc: [] };
-  if (typeof window === "undefined") return { processedHtml: rawHtml, toc: [] };
+  if (!rawHtml) return { processedHtml: "", toc: [], excelEmbeds: [] };
+  if (typeof window === "undefined") {
+    return { processedHtml: rawHtml, toc: [], excelEmbeds: [] };
+  }
 
   try {
     const parser = new DOMParser();
     const doc = parser.parseFromString(rawHtml, "text/html");
 
-    // 1. Wrap standalone tables in a responsive scrolling container
+    // 1. Wrap standalone tables in a responsive scrolling container & preserve pasted Excel cell highlight colors
     const tables = doc.querySelectorAll(
       "table:not(.syntaxhighlighterTable), .confluenceTable",
     );
@@ -214,6 +249,52 @@ function processHtmlAndExtractToc(rawHtml: string): {
         table.parentNode?.insertBefore(wrapper, table);
         wrapper.appendChild(table);
       }
+    });
+
+    const shadedCells = doc.querySelectorAll<HTMLElement>(
+      "td[data-highlight-colour], th[data-highlight-colour]",
+    );
+    shadedCells.forEach((cell) => {
+      const bg = cell.getAttribute("data-highlight-colour")?.trim();
+      if (bg && !cell.style.backgroundColor) {
+        cell.style.backgroundColor = bg;
+        cell.setAttribute("data-has-bg", "true");
+      }
+    });
+
+    // 1b. Collect embedded Excel / CSV spreadsheet mount placeholders
+    const excelEmbeds: ExcelEmbedDescriptor[] = [];
+    const excelNodes = doc.querySelectorAll<HTMLElement>("[data-kb-excel]");
+    excelNodes.forEach((node, idx) => {
+      const slotId = `kb-excel-slot-${idx}`;
+      node.setAttribute("data-excel-slot", slotId);
+
+      const pageId = node.getAttribute("data-page-id") || "";
+      const maxRowsRaw = node.getAttribute("data-max-rows");
+      const maxColsRaw = node.getAttribute("data-max-cols");
+
+      excelEmbeds.push({
+        slotId,
+        props: {
+          pageId,
+          attId: node.getAttribute("data-att-id") || undefined,
+          filename: node.getAttribute("data-filename") || undefined,
+          downloadUrl: node.getAttribute("data-url") || undefined,
+          defaultSheet: node.getAttribute("data-sheet") || undefined,
+          maxRows:
+            maxRowsRaw && /^\d+$/.test(maxRowsRaw)
+              ? parseInt(maxRowsRaw, 10)
+              : undefined,
+          maxCols:
+            maxColsRaw && /^\d+$/.test(maxColsRaw)
+              ? parseInt(maxColsRaw, 10)
+              : undefined,
+          pageTitle: node.getAttribute("data-page-title") || undefined,
+          spaceKey: node.getAttribute("data-space-key") || undefined,
+          serviceDeskId:
+            node.getAttribute("data-service-desk-id") || undefined,
+        },
+      });
     });
 
     // 2. Normalize Confluence Cloud Fabric Expand blocks (div[data-node-type="expand" | "nestedExpand"])
@@ -388,10 +469,11 @@ function processHtmlAndExtractToc(rawHtml: string): {
     return {
       processedHtml: doc.body.innerHTML,
       toc,
+      excelEmbeds,
     };
   } catch (err) {
     console.error("Error parsing article HTML for TOC:", err);
-    return { processedHtml: rawHtml, toc: [] };
+    return { processedHtml: rawHtml, toc: [], excelEmbeds: [] };
   }
 }
 
@@ -467,8 +549,12 @@ function ArticleViewerContent() {
   const [hasLoadedCatalog, setHasLoadedCatalog] = useState(false);
   const [lockedNoticeType, setLockedNoticeType] =
     useState<RequestTypeWithGroup | null>(null);
+  const [mountedExcelTargets, setMountedExcelTargets] = useState<
+    MountedExcelTarget[]
+  >([]);
 
   const articleBodyRef = useRef<HTMLElement | null>(null);
+  const htmlContainerRef = useRef<HTMLDivElement | null>(null);
   const desktopTocNavRef = useRef<HTMLElement | null>(null);
   const searchModalInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -486,6 +572,7 @@ function ArticleViewerContent() {
     setLightboxImage(null);
     setLightboxFallback(null);
     setIsSearchOpen(false);
+    setMountedExcelTargets([]);
   }
 
   const { kbResults, kbLoading } = useKnowledgeBase({ searchQuery });
@@ -814,10 +901,37 @@ function ArticleViewerContent() {
   }, [articleData?.title]);
 
   const htmlContent = articleData?.htmlContent;
-  const { processedHtml, toc } = useMemo(() => {
-    if (!htmlContent) return { processedHtml: "", toc: [] };
+  const { processedHtml, toc, excelEmbeds } = useMemo(() => {
+    if (!htmlContent) return { processedHtml: "", toc: [], excelEmbeds: [] };
     return processHtmlAndExtractToc(htmlContent);
   }, [htmlContent]);
+
+  // Resolve DOM mount containers for embedded Excel spreadsheets after HTML commits
+  useEffect(() => {
+    if (isPageLoading || excelEmbeds.length === 0) return;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const root = htmlContainerRef.current;
+      if (!root) return;
+
+      const resolved: MountedExcelTarget[] = [];
+      for (const embed of excelEmbeds) {
+        const el = root.querySelector<HTMLElement>(
+          `[data-excel-slot="${embed.slotId}"]`,
+        );
+        if (el) {
+          resolved.push({
+            slotId: embed.slotId,
+            element: el,
+            props: embed.props,
+          });
+        }
+      }
+      setMountedExcelTargets(resolved);
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPageLoading, processedHtml, excelEmbeds]);
 
   const readingTime = useMemo(() => {
     return calculateReadingTime(articleData?.htmlContent || "");
@@ -1120,6 +1234,11 @@ function ArticleViewerContent() {
     (e: React.MouseEvent<HTMLElement>) => {
       const target = e.target as HTMLElement;
 
+      // Ignore clicks originating inside embedded interactive spreadsheet viewers
+      if (target.closest("[data-kb-excel-viewer]")) {
+        return;
+      }
+
       // 1. One-click Code Block Copy button
       const copyBtn = target.closest(
         "[data-copy-code]",
@@ -1210,7 +1329,11 @@ function ArticleViewerContent() {
         const effectiveSrc = fullSrc || linkHref;
 
         if (effectiveSrc) {
-          openLightbox(effectiveSrc, inlineSrc);
+          if (isProxyUrlLikelyImage(effectiveSrc)) {
+            openLightbox(effectiveSrc, inlineSrc);
+          } else {
+            window.open(effectiveSrc, "_blank", "noopener,noreferrer");
+          }
         }
         return;
       }
@@ -1610,10 +1733,19 @@ function ArticleViewerContent() {
                     onErrorCapture={handleArticleImageError}
                     className="w-full"
                   >
-                    <div
-                      className="kb-article-content overflow-x-auto text-slate-800 leading-relaxed text-base"
-                      dangerouslySetInnerHTML={{ __html: processedHtml }}
+                    <MemoizedArticleHtml
+                      html={processedHtml}
+                      containerRef={htmlContainerRef}
                     />
+                    {mountedExcelTargets.map((target) =>
+                      createPortal(
+                        <ExcelSheetViewer
+                          key={target.slotId}
+                          {...target.props}
+                        />,
+                        target.element,
+                      ),
+                    )}
                   </article>
                 </Card>
 

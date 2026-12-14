@@ -5,7 +5,348 @@ import { getConfluenceFolderLockContext } from "@/lib/confluence-folders";
 export const dynamic = "force-dynamic";
 
 const NON_IMAGE_EXTENSIONS =
-  /\.(?:pdf|docx?|xlsx?|pptx?|csv|zip|rar|7z|tar|gz|txt|rtf|msg|eml|mp4|mov|avi|mp3|wav)$/i;
+  /\.(?:pdf|docx?|xlsx?|xlsm|pptx?|csv|tsv|zip|rar|7z|tar|gz|txt|rtf|msg|eml|mp4|mov|avi|mp3|wav)$/i;
+
+const SPREADSHEET_EXTENSIONS = /\.(?:xlsx|xlsm|xls|csv|tsv)(?:$|[?#])/i;
+
+interface ConfluenceAttachmentEntry {
+  id: string;
+  numericId: string;
+  title: string;
+  mediaType: string;
+  fileUuid: string;
+  downloadPath: string;
+}
+
+interface AttachmentLookup {
+  byId: Map<string, ConfluenceAttachmentEntry>;
+  byFilename: Map<string, ConfluenceAttachmentEntry>;
+  byFileUuid: Map<string, ConfluenceAttachmentEntry>;
+  allSpreadsheets: ConfluenceAttachmentEntry[];
+}
+
+interface StorageSpreadsheetMacro {
+  macroName: string;
+  macroId?: string;
+  filename?: string;
+  sheetName?: string;
+  maxRows?: string;
+  maxCols?: string;
+  targetPageTitle?: string;
+  targetSpaceKey?: string;
+  consumed?: boolean;
+}
+
+function isSpreadsheetResource(params: {
+  filename?: string | null;
+  url?: string | null;
+  contentType?: string | null;
+  niceType?: string | null;
+}): boolean {
+  const { filename, url, contentType, niceType } = params;
+  if (filename && SPREADSHEET_EXTENSIONS.test(filename.trim())) return true;
+  if (url) {
+    try {
+      const decodedPath = decodeURIComponent(
+        new URL(url, "https://portal.local").pathname
+      );
+      if (SPREADSHEET_EXTENSIONS.test(decodedPath)) return true;
+    } catch {
+      if (SPREADSHEET_EXTENSIONS.test(url.split(/[?#]/)[0])) return true;
+    }
+  }
+  if (
+    contentType &&
+    /(?:spreadsheetml|ms-excel|\bexcel\b|text\/csv|tab-separated-values)/i.test(
+      contentType
+    )
+  ) {
+    return true;
+  }
+  if (niceType && /(?:\bexcel\b|spreadsheet|\bcsv\b)/i.test(niceType)) {
+    return true;
+  }
+  return false;
+}
+
+function buildAttachmentLookup(rawResults: unknown): AttachmentLookup {
+  const byId = new Map<string, ConfluenceAttachmentEntry>();
+  const byFilename = new Map<string, ConfluenceAttachmentEntry>();
+  const byFileUuid = new Map<string, ConfluenceAttachmentEntry>();
+  const allSpreadsheets: ConfluenceAttachmentEntry[] = [];
+
+  if (!Array.isArray(rawResults)) {
+    return { byId, byFilename, byFileUuid, allSpreadsheets };
+  }
+
+  for (const item of rawResults) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const rawId = String(rec.id ?? "").trim();
+    const title = String(rec.title ?? "").trim();
+    if (!rawId || !title) continue;
+
+    const extensions = (rec.extensions as Record<string, unknown> | undefined) || {};
+    const metadata = (rec.metadata as Record<string, unknown> | undefined) || {};
+    const links = (rec._links as Record<string, unknown> | undefined) || {};
+
+    const mediaType = String(
+      extensions.mediaType ?? metadata.mediaType ?? ""
+    ).trim();
+    const fileUuid = String(extensions.fileId ?? "").trim();
+    const downloadPath = String(links.download ?? "").trim();
+    const numericId = rawId.replace(/^att/i, "");
+
+    const entry: ConfluenceAttachmentEntry = {
+      id: rawId.startsWith("att") ? rawId : `att${numericId}`,
+      numericId,
+      title,
+      mediaType,
+      fileUuid,
+      downloadPath,
+    };
+
+    byId.set(entry.id.toLowerCase(), entry);
+    if (numericId) byId.set(numericId.toLowerCase(), entry);
+    byFilename.set(title.toLowerCase(), entry);
+    if (fileUuid) byFileUuid.set(fileUuid.toLowerCase(), entry);
+
+    if (
+      isSpreadsheetResource({
+        filename: title,
+        contentType: mediaType,
+      })
+    ) {
+      allSpreadsheets.push(entry);
+    }
+  }
+
+  return { byId, byFilename, byFileUuid, allSpreadsheets };
+}
+
+function extractStorageSpreadsheetMacros(
+  storageXml?: string | null
+): StorageSpreadsheetMacro[] {
+  if (!storageXml) return [];
+  const macros: StorageSpreadsheetMacro[] = [];
+
+  const macroRegex =
+    /<ac:structured-macro\b([^>]*)>([\s\S]*?)<\/ac:structured-macro>/gi;
+  let m: RegExpExecArray | null;
+
+  while ((m = macroRegex.exec(storageXml)) !== null) {
+    const headerAttrs = parseHtmlTagAttributes(m[1]).attrs;
+    const getHeaderAttr = (n: string) =>
+      headerAttrs.find((a) => a.nameLower === n)?.value?.trim();
+
+    const macroName = (getHeaderAttr("ac:name") || "").toLowerCase();
+    const macroId = getHeaderAttr("ac:macro-id");
+
+    if (
+      macroName !== "viewxls" &&
+      macroName !== "excel" &&
+      macroName !== "office-excel" &&
+      macroName !== "view-file" &&
+      macroName !== "viewfile" &&
+      macroName !== "multimedia"
+    ) {
+      continue;
+    }
+
+    const body = m[2];
+    let filename: string | undefined;
+    let sheetName: string | undefined;
+    let maxRows: string | undefined;
+    let maxCols: string | undefined;
+    let targetPageTitle: string | undefined;
+    let targetSpaceKey: string | undefined;
+
+    // Also inspect direct <ri:attachment> inside macro body
+    const directAttMatch = body.match(/<ri:attachment\b([^>]*)\/?\s*>/i);
+    if (directAttMatch?.[1]) {
+      const attAttrs = parseHtmlTagAttributes(directAttMatch[1]).attrs;
+      filename = attAttrs
+        .find((a) => a.nameLower === "ri:filename")
+        ?.value?.trim();
+    }
+
+    const directPageMatch = body.match(/<ri:page\b([^>]*)\/?\s*>/i);
+    if (directPageMatch?.[1]) {
+      const pAttrs = parseHtmlTagAttributes(directPageMatch[1]).attrs;
+      targetPageTitle = pAttrs
+        .find((a) => a.nameLower === "ri:content-title")
+        ?.value?.trim();
+      targetSpaceKey = pAttrs
+        .find((a) => a.nameLower === "ri:space-key")
+        ?.value?.trim();
+    }
+
+    const paramRegex =
+      /<ac:parameter\b([^>]*)>([\s\S]*?)<\/ac:parameter>/gi;
+    let pm: RegExpExecArray | null;
+    while ((pm = paramRegex.exec(body)) !== null) {
+      const pAttrs = parseHtmlTagAttributes(pm[1]).attrs;
+      const pName = (
+        pAttrs.find((a) => a.nameLower === "ac:name")?.value ||
+        pAttrs.find((a) => a.nameLower === "name")?.value ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
+      const rawInnerVal = decodeHtmlEntities(
+        pm[2].replace(/<[^>]+>/g, "").trim()
+      );
+
+      if (
+        (pName === "name" || pName === "file" || pName === "filename" || !pName) &&
+        !filename &&
+        rawInnerVal
+      ) {
+        filename = rawInnerVal;
+      } else if ((pName === "sheet" || pName === "worksheet") && rawInnerVal) {
+        sheetName = rawInnerVal;
+      } else if (
+        (pName === "row" || pName === "lastrow" || pName === "rows") &&
+        /^\d+$/.test(rawInnerVal)
+      ) {
+        maxRows = rawInnerVal;
+      } else if (
+        (pName === "col" ||
+          pName === "column" ||
+          pName === "lastcolumn" ||
+          pName === "cols") &&
+        /^\d+$/.test(rawInnerVal)
+      ) {
+        maxCols = rawInnerVal;
+      } else if ((pName === "page" || pName === "pagename") && !targetPageTitle && rawInnerVal) {
+        targetPageTitle = rawInnerVal;
+      } else if (pName === "space" && !targetSpaceKey && rawInnerVal) {
+        targetSpaceKey = rawInnerVal;
+      }
+    }
+
+    const isExplicitExcelMacro =
+      macroName === "viewxls" ||
+      macroName === "excel" ||
+      macroName === "office-excel";
+
+    if (
+      isExplicitExcelMacro ||
+      isSpreadsheetResource({ filename })
+    ) {
+      macros.push({
+        macroName,
+        macroId,
+        filename,
+        sheetName,
+        maxRows,
+        maxCols,
+        targetPageTitle,
+        targetSpaceKey,
+      });
+    }
+  }
+
+  return macros;
+}
+
+function buildExcelEmbedPlaceholderHtml(spec: {
+  pageId: string;
+  attId?: string | null;
+  filename?: string | null;
+  downloadUrl?: string | null;
+  sheetName?: string | null;
+  maxRows?: string | null;
+  maxCols?: string | null;
+  targetPageTitle?: string | null;
+  targetSpaceKey?: string | null;
+  serviceDeskId?: string | null;
+}): string {
+  const attrs: Array<[string, string]> = [
+    ["class", "kb-excel-embed my-6"],
+    ["data-kb-excel", "true"],
+    ["data-page-id", spec.pageId],
+  ];
+  if (spec.attId) attrs.push(["data-att-id", spec.attId]);
+  if (spec.filename) attrs.push(["data-filename", spec.filename]);
+  if (spec.downloadUrl) attrs.push(["data-url", spec.downloadUrl]);
+  if (spec.sheetName) attrs.push(["data-sheet", spec.sheetName]);
+  if (spec.maxRows) attrs.push(["data-max-rows", spec.maxRows]);
+  if (spec.maxCols) attrs.push(["data-max-cols", spec.maxCols]);
+  if (spec.targetPageTitle) attrs.push(["data-page-title", spec.targetPageTitle]);
+  if (spec.targetSpaceKey) attrs.push(["data-space-key", spec.targetSpaceKey]);
+  if (spec.serviceDeskId) attrs.push(["data-service-desk-id", spec.serviceDeskId]);
+
+  const serialized = attrs
+    .map(([k, v]) => `${k}="${escapeHtmlAttr(v)}"`)
+    .join(" ");
+  return `<div ${serialized}></div>`;
+}
+
+function replaceBalancedHtmlBlocks(
+  html: string,
+  tagNames: Array<"div" | "span">,
+  shouldConsiderOpenTag: (tagName: string, rawAttrs: string) => boolean,
+  replacer: (fullBlock: string, tagName: string, rawAttrs: string, innerHtml: string) => string | null
+): string {
+  const tagAlternation = tagNames.join("|");
+  const openCandidateRegex = new RegExp(`<(${tagAlternation})\\b([^>]*)>`, "gi");
+  let result = "";
+  let cursor = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = openCandidateRegex.exec(html)) !== null) {
+    const startIdx = match.index;
+    if (startIdx < cursor) continue;
+
+    const tagName = match[1].toLowerCase();
+    const rawAttrs = match[2];
+
+    if (/\/\s*$/.test(rawAttrs) || !shouldConsiderOpenTag(tagName, rawAttrs)) {
+      continue;
+    }
+
+    // Scan forward with balanced nesting for the same tagName
+    const nestedTokenRegex = new RegExp(`<(/?)${tagName}\\b([^>]*)>`, "gi");
+    nestedTokenRegex.lastIndex = startIdx + match[0].length;
+    let depth = 1;
+    let endTagEndIdx = -1;
+    let innerEndIdx = -1;
+
+    let token: RegExpExecArray | null;
+    while ((token = nestedTokenRegex.exec(html)) !== null) {
+      const isClose = token[1] === "/";
+      const isSelfClose = !isClose && /\/\s*$/.test(token[2]);
+      if (isClose) {
+        depth--;
+        if (depth === 0) {
+          innerEndIdx = token.index;
+          endTagEndIdx = token.index + token[0].length;
+          break;
+        }
+      } else if (!isSelfClose) {
+        depth++;
+      }
+    }
+
+    if (endTagEndIdx === -1 || innerEndIdx === -1) {
+      continue;
+    }
+
+    const fullBlock = html.slice(startIdx, endTagEndIdx);
+    const innerHtml = html.slice(startIdx + match[0].length, innerEndIdx);
+    const replacement = replacer(fullBlock, tagName, rawAttrs, innerHtml);
+
+    if (replacement !== null) {
+      result += html.slice(cursor, startIdx) + replacement;
+      cursor = endTagEndIdx;
+      openCandidateRegex.lastIndex = endTagEndIdx;
+    }
+  }
+
+  if (cursor === 0) return html;
+  return result + html.slice(cursor);
+}
 
 interface ParsedHtmlAttr {
   name: string;
@@ -166,10 +507,18 @@ function buildProxyImageUrl(
     forceFull?: boolean;
     attId?: string | null;
     pageId?: string | null;
+    filename?: string | null;
     isImage?: boolean;
   }
 ): string {
-  const { cleanBaseUrl, forceFull = false, attId, pageId, isImage = true } = options;
+  const {
+    cleanBaseUrl,
+    forceFull = false,
+    attId,
+    pageId,
+    filename,
+    isImage = true,
+  } = options;
   let resolved = resolveConfluenceUrl(rawUrl, cleanBaseUrl);
   if (!resolved || resolved.startsWith("/api/jsm/knowledgebase/image")) {
     return resolved;
@@ -186,6 +535,9 @@ function buildProxyImageUrl(
   }
   if (attId && /^(?:att)?\d+$/.test(attId.trim())) {
     params.set("attId", attId.trim());
+  }
+  if (filename?.trim()) {
+    params.set("filename", filename.trim());
   }
   if (shouldConvertFull) {
     params.set("full", "1");
@@ -325,13 +677,331 @@ function extractInternalConfluencePageLink(
   return null;
 }
 
+function inspectFragmentForSpreadsheet(
+  fragmentHtml: string,
+  attachmentLookup: AttachmentLookup,
+  defaultPageId: string
+): {
+  attId?: string;
+  filename?: string;
+  pageId: string;
+  downloadUrl?: string;
+} | null {
+  const tagRegex = /<[a-zA-Z0-9:-]+\b([^>]*)>/g;
+  let m: RegExpExecArray | null;
+
+  while ((m = tagRegex.exec(fragmentHtml)) !== null) {
+    const attrs = parseHtmlTagAttributes(m[1]).attrs;
+    const getA = (n: string) => attrs.find((a) => a.nameLower === n)?.value?.trim();
+
+    const linkedId = getA("data-linked-resource-id");
+    const containerId = getA("data-linked-resource-container-id");
+    const alias =
+      getA("data-linked-resource-default-alias") ||
+      getA("data-filename") ||
+      getA("title");
+    const contentType =
+      getA("data-linked-resource-content-type") || getA("data-file-mime-type");
+    const niceType = getA("data-nice-type");
+    const fileSrc = getA("data-file-src") || getA("href") || getA("src");
+    const mediaUuid =
+      getA("data-file-id") ||
+      getA("data-media-services-id") ||
+      getA("data-id");
+
+    // 1. Check by Atlassian Media API UUID (modern ADF editor)
+    if (mediaUuid) {
+      const byUuid = attachmentLookup.byFileUuid.get(mediaUuid.toLowerCase());
+      if (
+        byUuid &&
+        isSpreadsheetResource({
+          filename: byUuid.title,
+          contentType: byUuid.mediaType,
+        })
+      ) {
+        return {
+          attId: byUuid.id,
+          filename: byUuid.title,
+          pageId: containerId || defaultPageId,
+          downloadUrl: byUuid.downloadPath || fileSrc,
+        };
+      }
+    }
+
+    // 2. Check by numeric/att attachment ID
+    if (linkedId) {
+      const byId = attachmentLookup.byId.get(linkedId.toLowerCase());
+      if (
+        byId &&
+        isSpreadsheetResource({
+          filename: byId.title,
+          contentType: byId.mediaType,
+        })
+      ) {
+        return {
+          attId: byId.id,
+          filename: byId.title,
+          pageId: containerId || defaultPageId,
+          downloadUrl: byId.downloadPath || fileSrc,
+        };
+      }
+    }
+
+    // 3. Check explicit attributes / URL filename
+    if (
+      isSpreadsheetResource({
+        filename: alias,
+        url: fileSrc,
+        contentType,
+        niceType,
+      })
+    ) {
+      let extractedFilename = alias;
+      let extractedPageId = containerId;
+      if (fileSrc) {
+        const urlMatch = fileSrc.match(
+          /\/download\/(?:attachments|thumbnails)\/(\d+)\/([^/?#]+)/i
+        );
+        if (urlMatch?.[1] && !extractedPageId) extractedPageId = urlMatch[1];
+        if (urlMatch?.[2] && !extractedFilename) {
+          try {
+            extractedFilename = decodeURIComponent(urlMatch[2]);
+          } catch {
+            extractedFilename = urlMatch[2];
+          }
+        }
+      }
+
+      const byName = extractedFilename
+        ? attachmentLookup.byFilename.get(extractedFilename.toLowerCase())
+        : undefined;
+
+      return {
+        attId: linkedId || byName?.id,
+        filename: byName?.title || extractedFilename,
+        pageId: extractedPageId || defaultPageId,
+        downloadUrl: fileSrc || byName?.downloadPath,
+      };
+    }
+  }
+
+  return null;
+}
+
 function rewriteConfluenceArticleHtml(
   rawHtml: string,
   cleanBaseUrl: string,
   articleId: string,
-  serviceDeskId?: string | null
+  serviceDeskId?: string | null,
+  options?: {
+    storageXml?: string | null;
+    attachmentLookup?: AttachmentLookup;
+    spaceKey?: string | null;
+  }
 ): string {
   let html = rawHtml;
+  const attachmentLookup =
+    options?.attachmentLookup || buildAttachmentLookup([]);
+  const storageMacros = extractStorageSpreadsheetMacros(options?.storageXml);
+  const articleSpaceKey = options?.spaceKey || null;
+
+  const storageMacrosById = new Map<string, StorageSpreadsheetMacro>();
+  for (const sm of storageMacros) {
+    if (sm.macroId) storageMacrosById.set(sm.macroId, sm);
+  }
+
+  const renderedSpreadsheetKeys = new Set<string>();
+  const markRendered = (attId?: string | null, filename?: string | null) => {
+    if (attId) {
+      renderedSpreadsheetKeys.add(`id:${attId.replace(/^att/i, "").toLowerCase()}`);
+    }
+    if (filename) {
+      renderedSpreadsheetKeys.add(`fn:${filename.trim().toLowerCase()}`);
+    }
+  };
+
+  const makeEmbedFromMacro = (
+    macro: StorageSpreadsheetMacro,
+    fallbackInfo?: {
+      attId?: string;
+      filename?: string;
+      pageId?: string;
+      downloadUrl?: string;
+    } | null
+  ): string => {
+    macro.consumed = true;
+    const fname = macro.filename || fallbackInfo?.filename;
+    const matchedAtt =
+      !macro.targetPageTitle && fname
+        ? attachmentLookup.byFilename.get(fname.trim().toLowerCase())
+        : undefined;
+
+    const finalAttId = matchedAtt?.id || fallbackInfo?.attId;
+    const finalFilename = matchedAtt?.title || fname;
+    markRendered(finalAttId, finalFilename);
+
+    return buildExcelEmbedPlaceholderHtml({
+      pageId: fallbackInfo?.pageId || articleId,
+      attId: finalAttId,
+      filename: finalFilename,
+      downloadUrl: matchedAtt?.downloadPath || fallbackInfo?.downloadUrl,
+      sheetName: macro.sheetName,
+      maxRows: macro.maxRows,
+      maxCols: macro.maxCols,
+      targetPageTitle: macro.targetPageTitle,
+      targetSpaceKey: macro.targetSpaceKey || articleSpaceKey,
+      serviceDeskId,
+    });
+  };
+
+  // 0a. Replace Confluence Office Excel / view-file macro containers & Atlassian Connect Excel placeholders
+  html = replaceBalancedHtmlBlocks(
+    html,
+    ["div", "span"],
+    (_tagName, rawAttrs) =>
+      /\bconf-macro\b/i.test(rawAttrs) ||
+      /\bdata-macro-name\s*=/i.test(rawAttrs) ||
+      /\bap-container\b/i.test(rawAttrs),
+    (fullBlock, _tagName, rawAttrs) => {
+      const attrs = parseHtmlTagAttributes(rawAttrs).attrs;
+      const getA = (n: string) => attrs.find((a) => a.nameLower === n)?.value?.trim();
+      const macroName = (getA("data-macro-name") || "").toLowerCase();
+      const macroId = getA("data-macro-id");
+      const elemId = getA("id") || "";
+      const classAttr = getA("class") || "";
+
+      // Check direct macroId match from body.storage
+      if (macroId && storageMacrosById.has(macroId)) {
+        const matchedMacro = storageMacrosById.get(macroId)!;
+        const innerInfo = inspectFragmentForSpreadsheet(
+          fullBlock,
+          attachmentLookup,
+          articleId
+        );
+        return makeEmbedFromMacro(matchedMacro, innerInfo);
+      }
+
+      const isExplicitExcelBlock =
+        macroName === "viewxls" ||
+        macroName === "excel" ||
+        macroName === "office-excel" ||
+        (/\bap-container\b/i.test(classAttr) &&
+          /(?:viewxls|officeconnector|excel)/i.test(`${elemId} ${fullBlock}`));
+
+      const innerSpreadsheet = inspectFragmentForSpreadsheet(
+        fullBlock,
+        attachmentLookup,
+        articleId
+      );
+
+      if (isExplicitExcelBlock) {
+        const nextUnconsumed = storageMacros.find((sm) => !sm.consumed);
+        if (nextUnconsumed) {
+          return makeEmbedFromMacro(nextUnconsumed, innerSpreadsheet);
+        }
+        if (innerSpreadsheet) {
+          markRendered(innerSpreadsheet.attId, innerSpreadsheet.filename);
+          return buildExcelEmbedPlaceholderHtml({
+            pageId: innerSpreadsheet.pageId,
+            attId: innerSpreadsheet.attId,
+            filename: innerSpreadsheet.filename,
+            downloadUrl: innerSpreadsheet.downloadUrl,
+            serviceDeskId,
+          });
+        }
+      }
+
+      if (
+        (macroName === "view-file" ||
+          macroName === "viewfile" ||
+          macroName === "multimedia") &&
+        innerSpreadsheet
+      ) {
+        const matchingStorage = storageMacros.find(
+          (sm) =>
+            !sm.consumed &&
+            sm.filename &&
+            innerSpreadsheet.filename &&
+            sm.filename.trim().toLowerCase() ===
+              innerSpreadsheet.filename.trim().toLowerCase()
+        );
+        if (matchingStorage) {
+          return makeEmbedFromMacro(matchingStorage, innerSpreadsheet);
+        }
+        markRendered(innerSpreadsheet.attId, innerSpreadsheet.filename);
+        return buildExcelEmbedPlaceholderHtml({
+          pageId: innerSpreadsheet.pageId,
+          attId: innerSpreadsheet.attId,
+          filename: innerSpreadsheet.filename,
+          downloadUrl: innerSpreadsheet.downloadUrl,
+          serviceDeskId,
+        });
+      }
+
+      return null;
+    }
+  );
+
+  // 0b. Replace embedded spreadsheet file wrappers & modern ADF mediaSingle/mediaGroup blocks
+  html = replaceBalancedHtmlBlocks(
+    html,
+    ["div", "span"],
+    (_tagName, rawAttrs) =>
+      /confluence-embedded-file-wrapper/i.test(rawAttrs) ||
+      /media-(?:single|group)/i.test(rawAttrs) ||
+      /data-node-type\s*=\s*["']media(?:Single|Group|Inline)["']/i.test(rawAttrs),
+    (fullBlock) => {
+      if (fullBlock.includes('data-kb-excel="true"')) return null;
+      const detected = inspectFragmentForSpreadsheet(
+        fullBlock,
+        attachmentLookup,
+        articleId
+      );
+      if (!detected) return null;
+
+      const matchingStorage = storageMacros.find(
+        (sm) =>
+          !sm.consumed &&
+          sm.filename &&
+          detected.filename &&
+          sm.filename.trim().toLowerCase() ===
+            detected.filename.trim().toLowerCase()
+      );
+      if (matchingStorage) {
+        return makeEmbedFromMacro(matchingStorage, detected);
+      }
+
+      markRendered(detected.attId, detected.filename);
+      return buildExcelEmbedPlaceholderHtml({
+        pageId: detected.pageId,
+        attId: detected.attId,
+        filename: detected.filename,
+        downloadUrl: detected.downloadUrl,
+        serviceDeskId,
+      });
+    }
+  );
+
+  // 0c. Replace standalone <a class="confluence-embedded-file" ...>...</a> pointing to spreadsheets
+  html = html.replace(
+    /<a\b([^>]*\bconfluence-embedded-file\b[^>]*)>([\s\S]*?)<\/a>/gi,
+    (fullMatch) => {
+      const detected = inspectFragmentForSpreadsheet(
+        fullMatch,
+        attachmentLookup,
+        articleId
+      );
+      if (!detected) return fullMatch;
+      markRendered(detected.attId, detected.filename);
+      return buildExcelEmbedPlaceholderHtml({
+        pageId: detected.pageId,
+        attId: detected.attId,
+        filename: detected.filename,
+        downloadUrl: detected.downloadUrl,
+        serviceDeskId,
+      });
+    }
+  );
 
   // 1. Rewrite all <img ...> tags accurately regardless of attribute order
   html = html.replace(/<img\b([^>]*)>/gi, (fullMatch: string, rawInner: string) => {
@@ -409,6 +1079,29 @@ function rewriteConfluenceArticleHtml(
     const resolvedFull = fullCandidate
       ? resolveConfluenceUrl(fullCandidate, cleanBaseUrl)
       : resolvedSrc;
+
+    const isSpreadsheet = isSpreadsheetResource({
+      filename: defaultAlias,
+      url: resolvedFull || resolvedSrc,
+      contentType: linkedContentType,
+      niceType: getAttr("data-nice-type"),
+    });
+
+    if (isSpreadsheet) {
+      const matchedById = linkedResourceId
+        ? attachmentLookup.byId.get(linkedResourceId.toLowerCase())
+        : undefined;
+      const finalFilename = matchedById?.title || defaultAlias;
+      const finalAttId = matchedById?.id || linkedResourceId;
+      markRendered(finalAttId, finalFilename);
+      return buildExcelEmbedPlaceholderHtml({
+        pageId: containerId || articleId,
+        attId: finalAttId,
+        filename: finalFilename,
+        downloadUrl: matchedById?.downloadPath || resolvedFull || resolvedSrc,
+        serviceDeskId,
+      });
+    }
 
     const isImage = isLikelyImageResource(
       resolvedFull || defaultAlias,
@@ -535,13 +1228,34 @@ function rewriteConfluenceArticleHtml(
         attrs.find((a) => a.nameLower === "data-linked-resource-container-id")?.value ||
         containerFromUrl;
 
+      const defaultAlias = attrs.find(
+        (a) => a.nameLower === "data-linked-resource-default-alias"
+      )?.value;
+      const urlFilenameMatch = resolvedHref.match(
+        /\/download\/(?:attachments|thumbnails)\/\d+\/([^/?#]+)/i
+      )?.[1];
+      let extractedFilename = defaultAlias;
+      if (!extractedFilename && urlFilenameMatch) {
+        try {
+          extractedFilename = decodeURIComponent(urlFilenameMatch);
+        } catch {
+          extractedFilename = urlFilenameMatch;
+        }
+      }
+
+      const isAttachmentImage = isLikelyImageResource(
+        resolvedHref || extractedFilename || "",
+        attrs.find((a) => a.nameLower === "data-linked-resource-content-type")?.value
+      );
+
       // For anchor clicks/downloads, always point to the full attachment rather than a thumbnail
       hrefAttr.value = buildProxyImageUrl(resolvedHref, {
         cleanBaseUrl,
         forceFull: true,
         attId: linkedResourceId,
         pageId: containerId,
-        isImage: true,
+        filename: extractedFilename,
+        isImage: isAttachmentImage,
       });
 
       return serializeHtmlTag("a", attrs, selfClosing);
@@ -586,6 +1300,32 @@ function rewriteConfluenceArticleHtml(
 
     return fullMatch;
   });
+
+  // 4. Fallback: if body.storage had explicit Excel macros (viewxls / excel) that Confluence omitted completely from body.view, append them so they are never invisible
+  for (const macro of storageMacros) {
+    if (macro.consumed) continue;
+    const matchedAtt =
+      !macro.targetPageTitle && macro.filename
+        ? attachmentLookup.byFilename.get(macro.filename.trim().toLowerCase())
+        : undefined;
+    const idKey = matchedAtt?.numericId
+      ? `id:${matchedAtt.numericId.toLowerCase()}`
+      : "";
+    const fnKey = (matchedAtt?.title || macro.filename)
+      ? `fn:${(matchedAtt?.title || macro.filename || "").trim().toLowerCase()}`
+      : "";
+
+    if (
+      (idKey && renderedSpreadsheetKeys.has(idKey)) ||
+      (fnKey && renderedSpreadsheetKeys.has(fnKey))
+    ) {
+      continue;
+    }
+
+    if (macro.filename || matchedAtt) {
+      html += makeEmbedFromMacro(macro, null);
+    }
+  }
 
   return html;
 }
@@ -633,8 +1373,8 @@ export async function GET(request: NextRequest) {
     }
 
     // Confluence API using Basic Auth
-    // Expand body.view for content, metadata.labels to parse rt-* labels, plus version, history, space, ancestors
-    const apiUrl = `${cleanBaseUrl}/wiki/rest/api/content/${encodeURIComponent(articleId)}?expand=body.view,metadata.labels,version,history.lastUpdated,space,ancestors`;
+    // Expand body.view + body.storage + children.attachment so embedded Excel macros/files render natively
+    const apiUrl = `${cleanBaseUrl}/wiki/rest/api/content/${encodeURIComponent(articleId)}?expand=body.view,body.storage,children.attachment,metadata.labels,version,history.lastUpdated,space,ancestors`;
 
     const response = await fetch(apiUrl, {
       method: "GET",
@@ -742,12 +1482,23 @@ export async function GET(request: NextRequest) {
     let htmlContent = data.body?.view?.value || "<p>No content available.</p>";
     const title = data.title || "Knowledge Base Article";
 
-    // --- REWRITE IMAGE, ATTACHMENT & CROSS-ARTICLE URLS FOR INTERNAL PORTAL ---
+    const spaceName = data.space?.name || null;
+    const spaceKey = data.space?.key || null;
+    const attachmentLookup = buildAttachmentLookup(
+      data.children?.attachment?.results
+    );
+
+    // --- REWRITE IMAGE, ATTACHMENT, EXCEL SPREADSHEET & CROSS-ARTICLE URLS FOR INTERNAL PORTAL ---
     htmlContent = rewriteConfluenceArticleHtml(
       htmlContent,
       cleanBaseUrl,
       String(articleId),
-      serviceDeskId
+      serviceDeskId,
+      {
+        storageXml: data.body?.storage?.value || null,
+        attachmentLookup,
+        spaceKey,
+      }
     );
 
     // Scan Confluence labels for an rt-{id} tag (e.g. 'rt-45')
@@ -763,8 +1514,6 @@ export async function GET(request: NextRequest) {
     // Extract additional metadata
     const lastModified = data.version?.when || data.history?.lastUpdated?.when || null;
     const author = data.version?.by?.displayName || data.history?.lastUpdated?.by?.displayName || null;
-    const spaceName = data.space?.name || null;
-    const spaceKey = data.space?.key || null;
 
     // Return the HTML content, title, mapping, baseUrl, and metadata as JSON
     return NextResponse.json({

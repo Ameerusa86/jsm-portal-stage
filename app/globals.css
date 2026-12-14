@@ -368,7 +368,7 @@ body {
   background-color: #0b0f19;
 }
 
-.kb-article-content table,
+.kb-article-content table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable),
 .kb-article-content .confluenceTable {
   width: 100%;
   min-width: 100%;
@@ -385,15 +385,15 @@ body {
 }
 
 /* If inside a scroll wrapper, drop redundant outer borders */
-.kb-article-content .table-wrap table,
-.kb-article-content .confluenceTableWrapper table {
+.kb-article-content .table-wrap table:not(.kb-excel-grid-table),
+.kb-article-content .confluenceTableWrapper table:not(.kb-excel-grid-table) {
   margin: 0;
   border: none;
   box-shadow: none;
   border-radius: 0;
 }
 
-.kb-article-content th,
+.kb-article-content table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable) th,
 .kb-article-content .confluenceTh {
   background-color: #f8fafc;
   color: #0f172a;
@@ -406,14 +406,15 @@ body {
   border-bottom: 1px solid #e2e8f0;
   border-right: 1px solid #f1f5f9;
   white-space: nowrap;
+  word-break: normal;
 }
 
-.kb-article-content th:last-child,
+.kb-article-content table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable) th:last-child,
 .kb-article-content .confluenceTh:last-child {
   border-right: none;
 }
 
-.kb-article-content td,
+.kb-article-content table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable) td,
 .kb-article-content .confluenceTd {
   padding: 0.875rem 1.125rem;
   border-bottom: 1px solid #f1f5f9;
@@ -421,55 +422,58 @@ body {
   color: #334155;
   background-color: #ffffff;
   vertical-align: top;
+  word-break: normal;
+  overflow-wrap: break-word;
+  min-width: 5.5rem;
 }
 
-.kb-article-content td:last-child,
+.kb-article-content table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable) td:last-child,
 .kb-article-content .confluenceTd:last-child {
   border-right: none;
 }
 
-.kb-article-content tr:last-child td,
+.kb-article-content table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable) tr:last-child td,
 .kb-article-content tr:last-child .confluenceTd {
   border-bottom: none;
 }
 
-/* Zebra striping & hover */
-.kb-article-content tbody tr:nth-child(even) td,
-.kb-article-content tbody tr:nth-child(even) .confluenceTd {
+/* Zebra striping & hover (preserving explicit cell highlight colors when present) */
+.kb-article-content table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable) tbody tr:nth-child(even) td:not([data-has-bg="true"]),
+.kb-article-content tbody tr:nth-child(even) .confluenceTd:not([data-has-bg="true"]) {
   background-color: #fbfcfd;
 }
 
-.kb-article-content tr:hover td,
-.kb-article-content tr:hover .confluenceTd {
+.kb-article-content table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable) tr:hover td:not([data-has-bg="true"]),
+.kb-article-content tr:hover .confluenceTd:not([data-has-bg="true"]) {
   background-color: #f1f5f9 !important;
 }
 
 /* Dark Mode Tables */
-:is(.dark .kb-article-content) table,
+:is(.dark .kb-article-content) table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable),
 :is(.dark .kb-article-content) .confluenceTable {
   background-color: #0b0f19;
   border-color: rgba(255, 255, 255, 0.1);
 }
 
-:is(.dark .kb-article-content) :is(th, .confluenceTh) {
+:is(.dark .kb-article-content) :is(table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable) th, .confluenceTh) {
   background-color: #111827;
   color: #f1f5f9;
   border-bottom-color: rgba(255, 255, 255, 0.1);
   border-right-color: rgba(255, 255, 255, 0.05);
 }
 
-:is(.dark .kb-article-content) :is(td, .confluenceTd) {
+:is(.dark .kb-article-content) :is(table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable) td, .confluenceTd) {
   background-color: #0b0f19;
   color: #cbd5e1;
   border-bottom-color: rgba(255, 255, 255, 0.05);
   border-right-color: rgba(255, 255, 255, 0.05);
 }
 
-:is(.dark .kb-article-content) tbody tr:nth-child(even) :is(td, .confluenceTd) {
+:is(.dark .kb-article-content) table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable) tbody tr:nth-child(even) :is(td, .confluenceTd) {
   background-color: #0f1523;
 }
 
-:is(.dark .kb-article-content) tr:hover :is(td, .confluenceTd) {
+:is(.dark .kb-article-content) table:not(.kb-excel-grid-table):not(.syntaxhighlighterTable) tr:hover :is(td, .confluenceTd) {
   background-color: #172033 !important;
 }
 

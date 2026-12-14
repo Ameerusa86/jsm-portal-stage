@@ -17,6 +17,20 @@ const EXTENSION_MIME_MAP: Record<string, string> = {
   ".ico": "image/x-icon",
   ".bmp": "image/bmp",
   ".pdf": "application/pdf",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+  ".xls": "application/vnd.ms-excel",
+  ".csv": "text/csv; charset=utf-8",
+  ".tsv": "text/tab-separated-values; charset=utf-8",
+  ".docx":
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".doc": "application/msword",
+  ".pptx":
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".zip": "application/zip",
+  ".txt": "text/plain; charset=utf-8",
+  ".rtf": "application/rtf",
 };
 
 interface UpstreamBinaryResult {
@@ -24,6 +38,7 @@ interface UpstreamBinaryResult {
   status: number;
   buffer?: ArrayBuffer;
   contentType?: string;
+  filename?: string;
 }
 
 const inFlightImageFetches = new Map<string, Promise<UpstreamBinaryResult>>();
@@ -414,9 +429,13 @@ export async function GET(request: NextRequest) {
 
     const isFull =
       searchParams.get("full") === "1" || searchParams.get("full") === "true";
+    const forceDownload =
+      searchParams.get("download") === "1" ||
+      searchParams.get("download") === "true";
     const preferRest = searchParams.get("fallback") === "1";
     const paramPageId = searchParams.get("pageId")?.trim();
     const paramAttId = searchParams.get("attId")?.trim();
+    const paramFilename = searchParams.get("filename")?.trim();
 
     const basicAuthHeader = `Basic ${Buffer.from(
       `${JIRA_USER_EMAIL.trim()}:${JIRA_API_TOKEN.trim()}`
@@ -424,7 +443,7 @@ export async function GET(request: NextRequest) {
 
     const dedupeKey = `${cleanBaseUrl}::${normalizedUrl}::full=${isFull ? 1 : 0}::rest=${
       preferRest ? 1 : 0
-    }::p=${paramPageId || ""}::a=${paramAttId || ""}`;
+    }::p=${paramPageId || ""}::a=${paramAttId || ""}::fn=${paramFilename || ""}`;
 
     let pending = inFlightImageFetches.get(dedupeKey);
     if (!pending) {
@@ -438,6 +457,7 @@ export async function GET(request: NextRequest) {
         preferRest,
         paramPageId,
         paramAttId,
+        paramFilename,
       }).finally(() => {
         inFlightImageFetches.delete(dedupeKey);
       });
@@ -457,11 +477,41 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    let finalContentType = result.contentType || "application/octet-stream";
+    const finalFilename = paramFilename || result.filename;
+    if (
+      finalFilename &&
+      (finalContentType === "application/octet-stream" ||
+        finalContentType === "binary/octet-stream")
+    ) {
+      const extMatch = finalFilename.toLowerCase().match(/\.[a-z0-9]+$/);
+      if (extMatch && EXTENSION_MIME_MAP[extMatch[0]]) {
+        finalContentType = EXTENSION_MIME_MAP[extMatch[0]];
+      }
+    }
+
+    const responseHeaders: Record<string, string> = {
+      "Content-Type": finalContentType,
+      "Cache-Control": "private, max-age=3600, stale-while-revalidate=86400",
+    };
+
+    if (finalFilename) {
+      const asciiSafe = finalFilename
+        .replace(/["\\\r\n]/g, "_")
+        .replace(/[^\x20-\x7E]/g, "_");
+      const isInlineCapable =
+        !forceDownload &&
+        (finalContentType.startsWith("image/") ||
+          finalContentType.startsWith("application/pdf"));
+      const dispositionType = isInlineCapable ? "inline" : "attachment";
+      responseHeaders["Content-Disposition"] =
+        `${dispositionType}; filename="${asciiSafe}"; filename*=UTF-8''${encodeURIComponent(
+          finalFilename
+        )}`;
+    }
+
     return new NextResponse(result.buffer, {
-      headers: {
-        "Content-Type": result.contentType || "application/octet-stream",
-        "Cache-Control": "private, max-age=3600, stale-while-revalidate=86400",
-      },
+      headers: responseHeaders,
     });
   } catch (error) {
     console.error("Error proxying image:", error);
@@ -482,6 +532,7 @@ async function resolveImageWithFallbacks(params: {
   preferRest: boolean;
   paramPageId?: string;
   paramAttId?: string;
+  paramFilename?: string;
 }): Promise<UpstreamBinaryResult> {
   const {
     normalizedUrl,
@@ -493,6 +544,7 @@ async function resolveImageWithFallbacks(params: {
     preferRest,
     paramPageId,
     paramAttId,
+    paramFilename,
   } = params;
 
   const isImage = isLikelyImageResource(normalizedUrl);
@@ -503,9 +555,9 @@ async function resolveImageWithFallbacks(params: {
     /\/download\/(?:attachments|thumbnails)\/(\d+)\/([^/?#]+)/i
   );
   const extractedPageId = pathMatch?.[1];
-  const extractedFilename = pathMatch?.[2]
-    ? safeDecodeURIComponent(pathMatch[2])
-    : undefined;
+  const extractedFilename =
+    paramFilename ||
+    (pathMatch?.[2] ? safeDecodeURIComponent(pathMatch[2]) : undefined);
 
   const effectivePageId =
     (paramPageId && /^\d+$/.test(paramPageId) ? paramPageId : undefined) ||
@@ -515,6 +567,7 @@ async function resolveImageWithFallbacks(params: {
 
   const tried = new Set<string>();
   let lastFailure: UpstreamBinaryResult = { ok: false, status: 404 };
+  let discoveredFilename = extractedFilename;
 
   const tryCandidate = async (candidateUrl: string): Promise<UpstreamBinaryResult | null> => {
     if (!candidateUrl || tried.has(candidateUrl)) return null;
@@ -523,9 +576,11 @@ async function resolveImageWithFallbacks(params: {
       candidateUrl,
       basicAuthHeader,
       baseHost,
-      normalizedUrl
+      discoveredFilename ? `https://portal.local/${encodeURIComponent(discoveredFilename)}` : normalizedUrl
     );
-    if (res.ok) return res;
+    if (res.ok) {
+      return { ...res, filename: discoveredFilename };
+    }
     lastFailure = res;
     return null;
   };
@@ -535,8 +590,8 @@ async function resolveImageWithFallbacks(params: {
     if (restTried || !effectivePageId) return null;
     restTried = true;
 
-    // 1. Direct REST v1 attachment binary download if attachment ID is known (and it's an image or full download)
-    if (effectiveAttId && (isImage || isFull)) {
+    // 1. Direct REST v1 attachment binary download if attachment ID is known
+    if (effectiveAttId) {
       const attWithPrefix = effectiveAttId.startsWith("att")
         ? effectiveAttId
         : `att${effectiveAttId}`;
@@ -559,7 +614,7 @@ async function resolveImageWithFallbacks(params: {
     }
 
     // 2. Lookup attachment metadata by filename via REST v1 when attachment ID wasn't embedded or changed
-    if (extractedFilename && (isImage || isFull)) {
+    if (extractedFilename) {
       try {
         const lookupUrl = `${cleanBaseUrl}/wiki/rest/api/content/${encodeURIComponent(
           effectivePageId
@@ -579,6 +634,10 @@ async function resolveImageWithFallbacks(params: {
           const firstAttachment = Array.isArray(metaData?.results)
             ? metaData.results[0]
             : undefined;
+
+          if (typeof firstAttachment?.title === "string" && firstAttachment.title) {
+            discoveredFilename = firstAttachment.title;
+          }
 
           if (firstAttachment?.id) {
             const byResolvedId = await tryCandidate(
