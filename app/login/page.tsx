@@ -26,6 +26,7 @@ function LoginContent() {
 
   const callbackUrl = searchParams.get("callbackUrl") || "/";
   const errorParam = searchParams.get("error");
+  const diagParam = searchParams.get("diag");
 
   const [isLoading, setIsLoading] = useState(false);
   const [isMicrosoftLoading, setIsMicrosoftLoading] = useState(false);
@@ -60,28 +61,60 @@ function LoginContent() {
     }
   };
 
-  // Translate NextAuth error codes to user-facing messages
-  const getErrorMessage = (error: string | null) => {
+  // Translate NextAuth / Auth.js v5 error codes and AADSTS diagnostics to actionable messages
+  const getErrorMessage = (error: string | null, diag: string | null) => {
     if (!error) return null;
+
+    if (diag) {
+      switch (diag) {
+        case "AADSTS7000215_UUID":
+        case "SECRET_IS_UUID":
+          return "Invalid Microsoft Client Secret (AADSTS7000215): AUTH_MICROSOFT_ENTRA_ID_SECRET is set to the Secret ID (UUID) instead of the Client Secret Value. In Azure Portal → Certificates & secrets, copy the 'Value' column, not 'Secret ID'.";
+        case "AADSTS7000215":
+          return "Invalid Microsoft Client Secret (AADSTS7000215): Verify AUTH_MICROSOFT_ENTRA_ID_SECRET matches the active Client Secret 'Value' (not 'Secret ID') in Azure Portal → Certificates & secrets.";
+        case "AADSTS9002327":
+        case "AADSTS700025":
+          return `Azure Platform Mismatch (${diag}): Your Redirect URI was registered under 'Single-page application (SPA)' or 'Public client' instead of 'Web'. Move the Redirect URI to Authentication → Platform configurations → Web.`;
+        case "AADSTS50011":
+          return "Redirect URI Mismatch (AADSTS50011): The callback URL (/api/auth/callback/microsoft-entra-id) does not exactly match the Web Redirect URI saved in Azure.";
+        case "AADSTS65001":
+          return "Consent Missing (AADSTS65001): An Entra ID admin still needs to click 'Grant admin consent' for openid, email, and User.Read under API permissions.";
+        case "AADSTS50194":
+          return "Single-Tenant App Mismatch (AADSTS50194): Set AUTH_MICROSOFT_ENTRA_ID_ISSUER to https://login.microsoftonline.com/<YOUR_TENANT_GUID>/v2.0.";
+        case "ISSUER_MISMATCH":
+          return "OIDC Issuer Mismatch: Ensure AUTH_MICROSOFT_ENTRA_ID_ISSUER uses your Directory (tenant) ID GUID (not domain name) and ends with /v2.0 (no trailing slash).";
+        case "COOKIE_CHECK_FAILED":
+          return "OAuth state/PKCE cookie check failed. Ensure AUTH_URL matches the exact https:// domain you are visiting (or unset AUTH_URL when AUTH_TRUST_HOST=true) and cookies are enabled.";
+      }
+    }
+
+    const suffix = diag ? ` (Code: ${diag})` : "";
+
     switch (error) {
       case "Configuration":
-        return "SSO provider configuration is incomplete on the server. Ensure AUTH_MICROSOFT_ENTRA_ID_ID, AUTH_MICROSOFT_ENTRA_ID_SECRET, and AUTH_MICROSOFT_ENTRA_ID_ISSUER (using your Tenant ID GUID without a trailing slash) are set in .env.local.";
+        return `SSO provider configuration error on the server${suffix}. Verify AUTH_MICROSOFT_ENTRA_ID_ID, AUTH_MICROSOFT_ENTRA_ID_SECRET (Value, not Secret ID), and AUTH_MICROSOFT_ENTRA_ID_ISSUER (Tenant GUID ending in /v2.0, no trailing slash).`;
       case "OAuthSignin":
+      case "OAuthSignInError":
+        return `Failed to initiate sign-in with Microsoft 365 or Atlassian${suffix}. Verify your Tenant ID issuer URL and Client ID.`;
       case "OAuthCallback":
-        return "Failed to establish a secure connection with Microsoft 365 or Atlassian. Verify your Redirect URI and tenant issuer settings, then try again.";
-      case "OAuthCreateAccount":
+      case "OAuthCallbackError":
       case "Callback":
-        return "An error occurred during identity provider authorization. Please try again.";
+      case "CallbackRouteError":
+        return `Token exchange failed during callback${suffix}. Most common causes: (1) AUTH_MICROSOFT_ENTRA_ID_SECRET was set to the Azure 'Secret ID' instead of 'Value', or (2) the Redirect URI in Azure was added under 'Single-page application' instead of 'Web'.`;
+      case "MissingCSRF":
+        return "Session security token expired or mismatched (check AUTH_URL / HTTPS proxy settings). Please try signing in again.";
+      case "OAuthCreateAccount":
+        return `Could not create user profile from identity provider${suffix}. Please try again.`;
       case "AccessDenied":
         return "Access denied. Only @emsmc.com email accounts are authorized to sign in to this portal.";
       case "SessionRequired":
         return "Please sign in to access the service desk.";
       default:
-        return "An unexpected authentication error occurred. Please try again.";
+        return `Authentication error (${error}${diag ? ` / ${diag}` : ""}). Please check server logs and try again.`;
     }
   };
 
-  const errorMessage = getErrorMessage(errorParam);
+  const errorMessage = getErrorMessage(errorParam, diagParam);
 
   if (status === "loading") {
     return (

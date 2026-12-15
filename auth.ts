@@ -279,14 +279,68 @@ const msIssuer = resolveMicrosoftIssuer(
 );
 const isMicrosoftConfigured = Boolean(msClientId && msClientSecret);
 
+const isMicrosoftSecretUuid = UUID_REGEX.test(msClientSecret);
+
 if (!isMicrosoftConfigured) {
   console.warn(
     "⚠️ [Microsoft Entra ID] AUTH_MICROSOFT_ENTRA_ID_ID or AUTH_MICROSOFT_ENTRA_ID_SECRET is not set. Configure them in .env.local to enable Sign In with Microsoft 365.",
   );
+} else if (isMicrosoftSecretUuid) {
+  console.warn(
+    "🚨 [Microsoft Entra ID] AUTH_MICROSOFT_ENTRA_ID_SECRET is formatted like a UUID! In Azure Portal -> Certificates & secrets, make sure you copied the client secret 'Value' column, NOT the 'Secret ID' UUID.",
+  );
+}
+
+let lastAuthDiagnosticCode: string | null = null;
+
+/**
+ * Extracts only safe, non-sensitive error identifiers (such as public Microsoft AADSTS
+ * error numbers or standard OAuth error codes) from an Auth.js error so `/login` can
+ * display actionable troubleshooting guidance without exposing secrets.
+ */
+function extractSafeDiagnosticCode(error: unknown): string | null {
+  try {
+    const serialized = JSON.stringify(
+      error,
+      Object.getOwnPropertyNames(error as object),
+    );
+    const aadMatch = serialized.match(/AADSTS\d+/i);
+    if (aadMatch?.[0]) {
+      return isMicrosoftSecretUuid &&
+        aadMatch[0].toUpperCase() === "AADSTS7000215"
+        ? "AADSTS7000215_UUID"
+        : aadMatch[0].toUpperCase();
+    }
+
+    const cause = (error as { cause?: Record<string, unknown> })?.cause;
+    const oauthErr =
+      typeof cause?.error === "string" ? cause.error : undefined;
+    if (oauthErr && /^[a-z0-9_.-]+$/i.test(oauthErr)) {
+      if (oauthErr === "invalid_client" && isMicrosoftSecretUuid) {
+        return "SECRET_IS_UUID";
+      }
+      return oauthErr;
+    }
+
+    const msg =
+      error instanceof Error ? error.message : String(error ?? "");
+    if (/issuer/i.test(msg)) return "ISSUER_MISMATCH";
+    if (/pkce|state|nonce|InvalidCheck/i.test(msg)) return "COOKIE_CHECK_FAILED";
+  } catch {
+    // Ignore serialization issues
+  }
+  return isMicrosoftSecretUuid ? "SECRET_IS_UUID" : null;
+}
+
+export function consumeLastAuthDiagnostic(): string | null {
+  const code = lastAuthDiagnosticCode;
+  lastAuthDiagnosticCode = null;
+  return code;
 }
 
 const msOAuthScopes =
-  cleanEnvValue(process.env.MICROSOFT_OAUTH_SCOPES) || "openid User.Read";
+  cleanEnvValue(process.env.MICROSOFT_OAUTH_SCOPES) ||
+  "openid email User.Read";
 
 // Request ONLY User Identity ("read:me offline_access") by default so that
 // employees/customers WITHOUT a paid Jira, JSM Agent, or Confluence seat
@@ -303,6 +357,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     signIn: "/login",
     error: "/login",
   },
+  logger: {
+    error(error) {
+      const diag = extractSafeDiagnosticCode(error);
+      if (diag) {
+        lastAuthDiagnosticCode = diag;
+      }
+      console.error("[auth][error]", error);
+    },
+  },
   providers: [
     ...(isMicrosoftConfigured
       ? [
@@ -310,6 +373,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             clientId: msClientId,
             clientSecret: msClientSecret,
             issuer: msIssuer,
+            client: {
+              token_endpoint_auth_method: "client_secret_post",
+            },
             authorization: {
               params: {
                 scope: msOAuthScopes,
