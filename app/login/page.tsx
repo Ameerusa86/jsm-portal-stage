@@ -71,14 +71,22 @@ function LoginContent() {
         case "SECRET_IS_UUID":
           return "Invalid Microsoft Client Secret (AADSTS7000215): AUTH_MICROSOFT_ENTRA_ID_SECRET is set to the Secret ID (UUID) instead of the Client Secret Value. In Azure Portal → Certificates & secrets, copy the 'Value' column, not 'Secret ID'.";
         case "AADSTS7000215":
-          return "Invalid Microsoft Client Secret (AADSTS7000215): Verify AUTH_MICROSOFT_ENTRA_ID_SECRET matches the active Client Secret 'Value' (not 'Secret ID') in Azure Portal → Certificates & secrets.";
+          return "Invalid Microsoft Client Secret (AADSTS7000215): Microsoft rejected AUTH_MICROSOFT_ENTRA_ID_SECRET. Wrap the value in single quotes in .env if it contains '#' or '$', confirm no characters were cut off, and restart the server.";
+        case "AADSTS7000222":
+          return "Expired Microsoft Client Secret (AADSTS7000222): Generate a new client secret in Azure Portal → Certificates & secrets and update AUTH_MICROSOFT_ENTRA_ID_SECRET.";
         case "AADSTS9002327":
+        case "AADSTS9002325":
         case "AADSTS700025":
           return `Azure Platform Mismatch (${diag}): Your Redirect URI was registered under 'Single-page application (SPA)' or 'Public client' instead of 'Web'. Move the Redirect URI to Authentication → Platform configurations → Web.`;
         case "AADSTS50011":
-          return "Redirect URI Mismatch (AADSTS50011): The callback URL (/api/auth/callback/microsoft-entra-id) does not exactly match the Web Redirect URI saved in Azure.";
+        case "AADSTS500112":
+          return `Redirect URI Mismatch (${diag}): The callback URL sent during token exchange did not match Azure (check AUTH_URL / HTTPS reverse-proxy headers).`;
+        case "AADSTS700016":
+          return "Application Not Found in Tenant (AADSTS700016): Verify AUTH_MICROSOFT_ENTRA_ID_ID and the Tenant GUID in AUTH_MICROSOFT_ENTRA_ID_ISSUER belong to the same Azure App Registration.";
+        case "AADSTS50105":
+          return "User Assignment Required (AADSTS50105): Your account is not assigned to this Enterprise Application in Entra ID (either assign users/groups or set 'Assignment required?' to No under Enterprise Applications → Properties).";
         case "AADSTS65001":
-          return "Consent Missing (AADSTS65001): An Entra ID admin still needs to click 'Grant admin consent' for openid, email, and User.Read under API permissions.";
+          return "Consent Missing (AADSTS65001): An Entra ID admin still needs to click 'Grant admin consent' for openid and User.Read under API permissions.";
         case "AADSTS50194":
           return "Single-Tenant App Mismatch (AADSTS50194): Set AUTH_MICROSOFT_ENTRA_ID_ISSUER to https://login.microsoftonline.com/<YOUR_TENANT_GUID>/v2.0.";
         case "ISSUER_MISMATCH":

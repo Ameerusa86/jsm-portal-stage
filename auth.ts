@@ -1,4 +1,4 @@
-import NextAuth from "next-auth";
+import NextAuth, { customFetch } from "next-auth";
 import Atlassian from "next-auth/providers/atlassian";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import type { JWT } from "next-auth/jwt";
@@ -332,6 +332,29 @@ function extractSafeDiagnosticCode(error: unknown): string | null {
   return isMicrosoftSecretUuid ? "SECRET_IS_UUID" : null;
 }
 
+export function recordAuthDiagnosticFromText(
+  rawText?: string | null,
+  oauthError?: string | null,
+): void {
+  if (rawText) {
+    const aadMatch = rawText.match(/AADSTS\d+/i);
+    if (aadMatch?.[0]) {
+      const code = aadMatch[0].toUpperCase();
+      lastAuthDiagnosticCode =
+        isMicrosoftSecretUuid && code === "AADSTS7000215"
+          ? "AADSTS7000215_UUID"
+          : code;
+      return;
+    }
+  }
+  if (oauthError && /^[a-z0-9_.-]+$/i.test(oauthError)) {
+    lastAuthDiagnosticCode =
+      oauthError === "invalid_client" && isMicrosoftSecretUuid
+        ? "SECRET_IS_UUID"
+        : oauthError;
+  }
+}
+
 export function consumeLastAuthDiagnostic(): string | null {
   const code = lastAuthDiagnosticCode;
   lastAuthDiagnosticCode = null;
@@ -339,8 +362,7 @@ export function consumeLastAuthDiagnostic(): string | null {
 }
 
 const msOAuthScopes =
-  cleanEnvValue(process.env.MICROSOFT_OAUTH_SCOPES) ||
-  "openid email User.Read";
+  cleanEnvValue(process.env.MICROSOFT_OAUTH_SCOPES) || "openid User.Read";
 
 // Request ONLY User Identity ("read:me offline_access") by default so that
 // employees/customers WITHOUT a paid Jira, JSM Agent, or Confluence seat
@@ -349,6 +371,166 @@ const msOAuthScopes =
 // (JIRA_USER_EMAIL + JIRA_API_TOKEN) on behalf of the authenticated user.
 const oauthScopes =
   process.env.ATLASSIAN_OAUTH_SCOPES || "read:me offline_access";
+
+function createMicrosoftEntraProvider() {
+  const provider = MicrosoftEntraID({
+    clientId: msClientId,
+    clientSecret: msClientSecret,
+    issuer: msIssuer,
+    client: {
+      token_endpoint_auth_method: "client_secret_post",
+    },
+    authorization: {
+      params: {
+        scope: msOAuthScopes,
+        prompt: "select_account",
+      },
+    },
+    async profile(profile, tokens) {
+      const entraProfile = profile as {
+        sub: string;
+        oid?: string;
+        name?: string;
+        given_name?: string;
+        family_name?: string;
+        email?: string;
+        preferred_username?: string;
+        upn?: string;
+      };
+
+      const pickEmail = (
+        ...candidates: Array<string | undefined | null>
+      ): string | null => {
+        const valid = candidates
+          .filter(
+            (c): c is string => typeof c === "string" && c.includes("@"),
+          )
+          .map((c) => c.trim().toLowerCase());
+        return valid.find((c) => isAllowedEmail(c)) || valid[0] || null;
+      };
+
+      let email = pickEmail(
+        entraProfile.email,
+        entraProfile.preferred_username,
+        entraProfile.upn,
+      );
+      let displayName =
+        entraProfile.name ||
+        [entraProfile.given_name, entraProfile.family_name]
+          .filter(Boolean)
+          .join(" ") ||
+        null;
+
+      // Fallback to Microsoft Graph /me if id_token omitted email or display name
+      if ((!email || !displayName) && tokens.access_token) {
+        try {
+          const meRes = await fetch(
+            "https://graph.microsoft.com/v1.0/me?$select=id,displayName,mail,userPrincipalName",
+            {
+              headers: {
+                Authorization: `Bearer ${tokens.access_token}`,
+                Accept: "application/json",
+              },
+            },
+          );
+          if (meRes.ok) {
+            const me = (await meRes.json()) as {
+              displayName?: string;
+              mail?: string;
+              userPrincipalName?: string;
+            };
+            email = email || pickEmail(me.mail, me.userPrincipalName);
+            displayName = displayName || me.displayName || null;
+          }
+        } catch {
+          // Ignore Graph /me fallback errors; id_token claims are still checked
+        }
+      }
+
+      // Fetch compact 48x48 avatar from Graph, guarding against oversized payloads
+      // so encrypted JWT session cookies never exceed browser header limits (HTTP 431)
+      let image: string | null = null;
+      if (tokens.access_token && typeof Buffer !== "undefined") {
+        try {
+          const photoRes = await fetch(
+            "https://graph.microsoft.com/v1.0/me/photos/48x48/$value",
+            {
+              headers: {
+                Authorization: `Bearer ${tokens.access_token}`,
+              },
+            },
+          );
+          if (photoRes.ok) {
+            const pictureBuffer = await photoRes.arrayBuffer();
+            if (
+              pictureBuffer.byteLength > 0 &&
+              pictureBuffer.byteLength <= 3072
+            ) {
+              const pictureBase64 =
+                Buffer.from(pictureBuffer).toString("base64");
+              image = `data:image/jpeg;base64,${pictureBase64}`;
+            }
+          }
+        } catch {
+          // User may not have a profile photo in Exchange/Entra ID
+        }
+      }
+
+      return {
+        id: entraProfile.oid || entraProfile.sub,
+        name: displayName || email?.split("@")[0] || "Portal User",
+        email,
+        image,
+      };
+    },
+  });
+
+  // Wrap MicrosoftEntraID's built-in customFetch so raw Microsoft /token AADSTS
+  // error codes are captured before @auth/core discards responseJson.error_description
+  const baseFetch = provider[customFetch];
+  provider[customFetch] = async (...args: Parameters<typeof fetch>) => {
+    const res = baseFetch ? await baseFetch(...args) : await fetch(...args);
+    const reqUrl =
+      args[0] instanceof Request
+        ? args[0].url
+        : args[0] instanceof URL
+          ? args[0].toString()
+          : String(args[0]);
+
+    if (!res.ok || reqUrl.includes("/oauth2/v2.0/token")) {
+      try {
+        const bodyText = await res.clone().text();
+        if (!res.ok || bodyText.includes('"error"')) {
+          let oauthErr: string | undefined;
+          try {
+            const parsed = JSON.parse(bodyText) as {
+              error?: string;
+              error_description?: string;
+            };
+            oauthErr = parsed.error;
+            if (parsed.error || parsed.error_description) {
+              console.error(
+                "[Microsoft Entra ID Token Error]",
+                res.status,
+                parsed.error,
+                parsed.error_description,
+              );
+            }
+          } catch {
+            // Non-JSON error body
+          }
+          recordAuthDiagnosticFromText(bodyText, oauthErr);
+        }
+      } catch {
+        // Ignore clone read errors
+      }
+    }
+
+    return res;
+  };
+
+  return provider;
+}
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   secret: authSecret,
@@ -360,132 +542,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   logger: {
     error(error) {
       const diag = extractSafeDiagnosticCode(error);
-      if (diag) {
+      if (diag && !lastAuthDiagnosticCode) {
         lastAuthDiagnosticCode = diag;
       }
       console.error("[auth][error]", error);
     },
   },
   providers: [
-    ...(isMicrosoftConfigured
-      ? [
-          MicrosoftEntraID({
-            clientId: msClientId,
-            clientSecret: msClientSecret,
-            issuer: msIssuer,
-            client: {
-              token_endpoint_auth_method: "client_secret_post",
-            },
-            authorization: {
-              params: {
-                scope: msOAuthScopes,
-                prompt: "select_account",
-              },
-            },
-            async profile(profile, tokens) {
-              const entraProfile = profile as {
-                sub: string;
-                oid?: string;
-                name?: string;
-                given_name?: string;
-                family_name?: string;
-                email?: string;
-                preferred_username?: string;
-                upn?: string;
-              };
-
-              const pickEmail = (
-                ...candidates: Array<string | undefined | null>
-              ): string | null => {
-                const valid = candidates
-                  .filter(
-                    (c): c is string =>
-                      typeof c === "string" && c.includes("@"),
-                  )
-                  .map((c) => c.trim().toLowerCase());
-                return (
-                  valid.find((c) => isAllowedEmail(c)) || valid[0] || null
-                );
-              };
-
-              let email = pickEmail(
-                entraProfile.email,
-                entraProfile.preferred_username,
-                entraProfile.upn,
-              );
-              let displayName =
-                entraProfile.name ||
-                [entraProfile.given_name, entraProfile.family_name]
-                  .filter(Boolean)
-                  .join(" ") ||
-                null;
-
-              // Fallback to Microsoft Graph /me if id_token omitted email or display name
-              if ((!email || !displayName) && tokens.access_token) {
-                try {
-                  const meRes = await fetch(
-                    "https://graph.microsoft.com/v1.0/me?$select=id,displayName,mail,userPrincipalName",
-                    {
-                      headers: {
-                        Authorization: `Bearer ${tokens.access_token}`,
-                        Accept: "application/json",
-                      },
-                    },
-                  );
-                  if (meRes.ok) {
-                    const me = (await meRes.json()) as {
-                      displayName?: string;
-                      mail?: string;
-                      userPrincipalName?: string;
-                    };
-                    email =
-                      email || pickEmail(me.mail, me.userPrincipalName);
-                    displayName = displayName || me.displayName || null;
-                  }
-                } catch {
-                  // Ignore Graph /me fallback errors; id_token claims are still checked
-                }
-              }
-
-              // Fetch compact 48x48 avatar from Graph, guarding against oversized payloads
-              // so encrypted JWT session cookies never exceed browser header limits (HTTP 431)
-              let image: string | null = null;
-              if (tokens.access_token && typeof Buffer !== "undefined") {
-                try {
-                  const photoRes = await fetch(
-                    "https://graph.microsoft.com/v1.0/me/photos/48x48/$value",
-                    {
-                      headers: {
-                        Authorization: `Bearer ${tokens.access_token}`,
-                      },
-                    },
-                  );
-                  if (photoRes.ok) {
-                    const pictureBuffer = await photoRes.arrayBuffer();
-                    if (
-                      pictureBuffer.byteLength > 0 &&
-                      pictureBuffer.byteLength <= 3072
-                    ) {
-                      const pictureBase64 =
-                        Buffer.from(pictureBuffer).toString("base64");
-                      image = `data:image/jpeg;base64,${pictureBase64}`;
-                    }
-                  }
-                } catch {
-                  // User may not have a profile photo in Exchange/Entra ID
-                }
-              }
-
-              return {
-                id: entraProfile.oid || entraProfile.sub,
-                name: displayName || email?.split("@")[0] || "Portal User",
-                email,
-                image,
-              };
-            },
-          }),
-        ]
-      : []),
+    ...(isMicrosoftConfigured ? [createMicrosoftEntraProvider()] : []),
     Atlassian({
       clientId,
       clientSecret,

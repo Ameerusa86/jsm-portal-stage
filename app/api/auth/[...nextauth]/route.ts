@@ -1,10 +1,25 @@
 import { NextRequest } from "next/server";
-import { handlers, consumeLastAuthDiagnostic } from "@/auth";
+import {
+  handlers,
+  consumeLastAuthDiagnostic,
+  recordAuthDiagnosticFromText,
+} from "@/auth";
 
 async function withAuthDiagnostics(
   req: NextRequest,
   handler: (req: NextRequest) => Promise<Response>,
 ): Promise<Response> {
+  // Capture AADSTS codes returned directly on the OAuth callback query string
+  // (e.g. /api/auth/callback/microsoft-entra-id?error=...&error_description=AADSTS...)
+  const callbackError = req.nextUrl.searchParams.get("error");
+  const callbackDesc = req.nextUrl.searchParams.get("error_description");
+  if (
+    req.nextUrl.pathname.includes("/callback/") &&
+    (callbackError || callbackDesc)
+  ) {
+    recordAuthDiagnosticFromText(callbackDesc, callbackError);
+  }
+
   const res = await handler(req);
   const diag = consumeLastAuthDiagnostic();
   if (!diag) return res;
